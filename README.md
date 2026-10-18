@@ -2,37 +2,222 @@
   <img src="./assets/svg/logo-text.svg#gh-light-mode-only" alt="Texo Logo" width="300"/>
   <img src="./assets/svg/logo-text-dark.svg#gh-dark-mode-only" alt="Texo Logo" width="300"/>
 </p>
-<p align="center" style="font-size: 0.9em">
-Texo is pronounced as /ˈtɛːkoʊ/
-</p>
-<p align="center">
-  A minimalist free and open-source SOTA LaTeX OCR model which contains only 20M parameters.
-</p>
 
-<div align="center">
-  
-  [Try it online](https://texocr.netlify.app)
-  
-</div>
-<div align="center">
-  
-  Technical report: [arXiv](https://arxiv.org/abs/2602.17189), [HAL](https://hal.science/hal-05510395)
+# Texo：macOS 本地文字与公式识别
 
-</div>
+本 fork 基于 [alephpi/Texo](https://github.com/alephpi/Texo)，提供可从 Spotlight 或 Finder 打开的 macOS 菜单栏应用。截图、选择图片或读取剪贴板图片，即可识别公式，以及中文／英文与公式混排内容，并复制到 Obsidian 或 PowerPoint。
 
-## Features
+**普通使用无需训练模型，也无需配置在线 OCR 服务。** 首次安装需要联网下载依赖和模型，之后识别与 PPT 格式转换在本机完成，图片不上传到 OCR 服务。
+
+[上游在线体验](https://texocr.netlify.app) · [技术报告：arXiv](https://arxiv.org/abs/2602.17189) · [HAL](https://hal.science/hal-05510395)
+
+## 当前基本功能
+
+| 功能 | 当前实现 |
+| --- | --- |
+| 公式识别 | 将单个公式图片转换为可编辑 LaTeX |
+| 中文／英文与公式混排 | 按单栏阅读顺序输出正文和公式；正文使用 macOS Vision，公式区域由 Pix2Text MFD 检测，再由 Texo 识别 |
+| 多种图片来源 | 选择本地图片、识别剪贴板图片、临时框选截图 |
+| 全局截图快捷键 | 默认 `⌘L`，在其他应用前台也能触发；截图和识别期间自动隐藏看板，完成后展示结果 |
+| 菜单栏与结果看板 | 点击图标打开菜单；白色看板显示图片预览与可编辑识别结果；`⌘⇧;` 显示／收起看板 |
+| 识别进度 | 识别时图标切换为饼状进度，根据已完成阶段／公式区域推进，完成后恢复原图标 |
+| 普通复制 | 输出 LaTeX／Markdown，纯公式可选 `LaTeX`、`$LaTeX$`、`$$LaTeX$$`，不额外添加末尾换行 |
+| PPT 专用复制 | 将正文和公式转换为适合 PowerPoint 粘贴的富文本，公式以可编辑对象导入 |
+| 自动复制与选区复制 | 识别成功后按默认模式自动复制；编辑框的 `⌘C`、右键复制也遵循该模式，并只复制所选内容 |
+| 编辑与撤销 | 支持 `⌘A`、`⌘C/X/V`、`⌘Z`、`⌘⇧Z`；修改结果后可继续复制，剪切保持普通文本编辑行为 |
+| 快捷键设置 | 可分别修改截图快捷键和看板快捷键，保存后立即生效并记住设置 |
+| 登录时自动启动 | 可在菜单中开启；登录后后台常驻，退出应用不会立即自动重启 |
+
+## 安装
+
+### 1. 准备环境
+
+- **Apple Silicon Mac（M 系列芯片），macOS 13 或更新版本**。以下安装流程面向该平台；Intel Mac 需要另行调整依赖，不在当前验证范围内。
+- **Python 3.11 或 3.12，包含 Tk 和开发运行库**。打包需要 `Python.h` 和 `libpythonX.Y.dylib`；推荐使用带 Tk 的 Conda／Miniforge 环境。
+- **Git、Apple Command Line Tools**，用于获取代码、构建应用和首次编译中文识别工具。
+- **Pandoc**：使用 PPT 专用复制时需要；仅复制 LaTeX／Markdown 可不安装。
+
+检查当前 Python 是否包含 Tk：
+
+```sh
+python3 --version
+python3 -c 'import tkinter; print(tkinter.TkVersion)'
+```
+
+如果缺少 `_tkinter`，可在已安装的 Conda／Miniforge 中创建环境，再继续后续步骤：
+
+```sh
+conda create -n texo python=3.11 tk
+conda activate texo
+```
+
+尚未安装 Apple Command Line Tools 时执行，并完成系统安装提示：
+
+```sh
+xcode-select --install
+```
+
+使用 PPT 专用复制时安装 Pandoc（以下命令需要已安装 Homebrew）：
+
+```sh
+brew install pandoc
+pandoc --version
+```
+
+### 2. 获取代码、安装依赖与模型
+
+最近的 macOS、PPT 复制和编辑器修复目前位于 **`codex/macos-local-ocr`** 分支，以下命令对应本文介绍的功能：
+
+```sh
+git clone --branch codex/macos-local-ocr --single-branch https://github.com/ChriCheng/Texo.git
+cd Texo
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements-macos.txt
+.venv/bin/python scripts/python/hf_hub.py pull --mixed
+```
+
+公式模型和混排检测模型保存在 `model/`，无需下载训练数据。混排检测器为 [Pix2Text MFD 1.5](https://huggingface.co/breezedeus/pix2text-mfd-1.5)；如果本机已有对应 Pix2Text 缓存，识别时也可复用。
+
+### 3. 创建并打开 Texo.app
+
+在项目目录执行：
+
+```sh
+.venv/bin/python scripts/python/build_macos_app.py --output /Applications/Texo.app
+open /Applications/Texo.app
+```
+
+如果没有 `/Applications` 写入权限，可改为安装到个人应用目录：
+
+```sh
+.venv/bin/python scripts/python/build_macos_app.py --output ~/Applications/Texo.app
+open ~/Applications/Texo.app
+```
+
+之后可按 `⌘Space`，搜索 **Texo** 打开，也可以从 Finder 双击应用。Texo 常驻菜单栏，不显示 Dock 图标。点击菜单栏图标可打开菜单，再选择 **显示／收起结果** 打开看板。
+
+**当前 `.app` 依赖本机项目目录、`.venv`、模型和基础 Python 环境，并非可单独拷贝到其他电脑的完整安装包。** 安装后请保留这些路径；移动项目或更换基础 Python 环境后，需要重新打包。
+
+### 4. 授予截图权限
+
+第一次截图时，在 **系统设置 → 隐私与安全性 → 屏幕录制** 中允许 **Texo**，然后完全退出并重新打开应用。终端的授权不会自动继承给 Texo.app。
+
+当前应用使用本地临时签名；重新构建原生组件后，macOS 可能要求重新授权。如果开关已开启但仍无法截图，先退出 Texo，关闭并重新开启该开关，再打开应用。仍无效时，可退出应用后仅重置 Texo 的授权记录，再打开并授权：
+
+```sh
+tccutil reset ScreenCapture com.chricheng.texo
+```
+
+首次识别还会加载模型、编译并缓存中文识别工具，通常比后续识别慢。
+
+## 基本使用
+
+### 截图、图片文件与剪贴板图片
+
+1. 在菜单中选择 **中文与公式** 或 **公式** 模式。
+2. 按 `⌘L` 并框选内容，或选择 **选择图片**／**识别剪贴板**。
+3. 等待菜单栏进度结束；看板自动展示图片和识别结果，并按默认复制方式写入剪贴板。
+4. 直接在目标应用中按 `⌘V` 粘贴；需要修改时，先编辑看板中的结果，再复制。
+
+按 `Esc` 可取消截图。临时截图加载后会删除；取消或识别失败保留原剪贴板。菜单中的 **识别剪贴板** 需要实际图片数据，复制一个图片文件路径不能代替图片。也可以先用 macOS 的 `⌃⌘⇧4` 将框选截图存入剪贴板，再识别。
+
+### 选择复制方式
+
+菜单中的 **普通复制** 和 **PPT 专用复制** 是互斥的默认选项；默认是普通复制，修改后会记住。自动复制、菜单的 **复制结果**、编辑框的 `⌘C` 和右键复制都遵循该选择。
+
+| 用途 | 选择与操作 |
+| --- | --- |
+| Obsidian、Markdown 或 LaTeX 编辑器 | 选择 **普通复制**；纯公式可选三种公式格式，默认 `$$LaTeX$$` |
+| PowerPoint | 选择 **PPT 专用复制**；识别完成后直接在 PPT 中按 `⌘V`，或编辑结果后重新复制 |
+| 临时复制整段源码 | 点击看板的 **复制公式**，不受默认复制方式影响 |
+| 临时复制整段 PPT 内容 | 点击看板的 **复制到 PPT**，不受默认复制方式影响 |
+| 只复制部分内容 | 在结果编辑框中选择文字，再按 `⌘C`；使用当前默认复制方式 |
+
+**看板显示可编辑的 LaTeX／Markdown 源码；PPT 剪贴板保存转换后的公式富文本。** PPT 不会自动渲染普通文本中的美元符号公式，因此需要选择 PPT 专用复制，而不是把普通源码直接贴入 PPT。
+
+混排结果保留正文，行内公式使用 `$...$`，独立公式使用 `$$...$$`，不会给整段正文再套一层公式标记。纯公式格式设置仅适用于单个公式；混排结果中的格式选择器会禁用。
+
+两枚固定复制按钮始终复制当前编辑后的完整结果；`⌘C` 只复制选区。剪切 `⌘X` 保持同步普通文本复制与删除，支持撤销。新的识别结果会开始新的撤销历史。
+
+PPT 转换需要 Pandoc，支持的命令也取决于 PowerPoint 的 MathML 导入能力。转换失败会显示错误并保留原剪贴板。识别后仍应检查文字和公式。
+
+### 快捷键与后台运行
+
+| 操作 | 默认快捷键／入口 |
+| --- | --- |
+| 全局框选截图识别 | `⌘L` |
+| 显示／收起结果看板 | `⌘⇧;` |
+| 隐藏看板 | `Esc` 或点击看板外部 |
+| 修改快捷键 | 图标菜单 → **快捷键设置…** → 录制组合键 → **应用** |
+| 登录后自动启动 | 图标菜单 → 勾选 **登录时自动启动** |
+| 完全退出 | 图标菜单 → **退出 Texo**，或 Texo 活跃时按 `⌘Q` |
+
+全局快捷键只在 Texo 运行时生效，可能与其他应用冲突；可在设置中重新绑定。两组快捷键必须不同，包含 Command、Control 或 Option，并避开保留的常用编辑快捷键。被其他程序占用时会提示错误，不保存无效设置。
+
+登录启动默认需要用户自行开启。隐藏看板不会退出应用；完全退出会释放快捷键，下一次登录是否启动仍取决于保存的开关设置。
+
+## 命令行与更新
+
+只识别文件、不打开应用：
+
+```sh
+# 单个公式：输出 LaTeX
+.venv/bin/python main.py path/to/formula.png
+
+# 正文与公式混排：输出 Markdown
+.venv/bin/python main.py --mode mixed path/to/chinese-and-math.png
+```
+
+`./launch_macos.command` 或双击该文件可打开备用的终端桌面窗口；该窗口不提供原生菜单栏常驻和登录启动功能。日常使用建议打开已安装的 **Texo.app**。
+
+更新前先从菜单退出 Texo，再在此功能分支的项目目录中执行：
+
+```sh
+git pull --ff-only
+.venv/bin/python -m pip install -r requirements-macos.txt
+```
+
+仅更新 Python 后端时，重新打开应用即可；更新了 `scripts/macos/` 下的原生组件或更换运行环境路径时，需要重新执行打包命令，并按系统提示刷新录屏权限。不要在旧应用仍运行时替换源码和原生组件。
+
+本 fork 的个人稳定分支为 `main`，新功能在功能分支上开发；是否合并上游更新由维护者手动决定，不自动同步或推送到 `alephpi/Texo`。
+
+## 当前范围与排查
+
+- 当前混排识别面向单栏截图；多栏、复杂表格和手写内容尚未充分验证。
+- 小字体、模糊截图、特殊字形、复杂公式、行号和标点可能识别错误；裁切应包含完整公式，程序不会补出截图外的内容。
+- PPT 复制传递正文与可编辑公式，不复原原文档主题、字体或幻灯片布局。
+- 普通使用不需要 GPU 或训练环境；桌面应用目前仅面向 macOS。
+- 启动失败可检查项目内 `.local/texo-app.log`；缺少 `_tkinter`、Python 开发运行库、模型或 Pandoc 时，应先补齐对应依赖。
+
+开发者可运行已有检查；部分原生测试需要在正常 macOS 会话中执行：
+
+```sh
+.venv/bin/python -m unittest discover -s tests -v
+
+# 可选：真实 macOS 桌面／OCR 集成测试；先退出正在运行的 Texo
+TEXO_TEST_GUI=1 .venv/bin/python -m unittest discover -s tests -v
+```
+
+## 上游模型与训练
+
+以下保留上游项目的模型介绍、评测数据和训练说明；这些数据不是本 fork 的桌面功能测试结果。只使用 macOS 应用时，无需配置训练环境。
+
+<details>
+<summary>展开上游模型背景、性能与训练方法</summary>
+
+### Features
 - Free and open-source.
 - Fast and lightweight inference.
 - Trainable on consumer's-level GPU.
 - Well organized code as a tutorial.
 - [Running in browser!](https://github.com/alephpi/Texo-web)
 
-## Prelude
+### Prelude
 Despite a growing number of STEM and AI learners with their note-taking needs today, a free, fast, more accessible yet precise LaTeX OCR tool is still absent. Lying exactly in the comfort zone of machine learning due to the closed vocabulary and less generalization requirements, such classical pattern recognition task can be considered as solved thanks to recent deep learning progress(TrOCR, GOT-2.0, UniMERNet, PPFormulaNet). So here comes the Texo, which tackles this problem in the scope of a personal project.
 
 It is also a comprehensive practice to combine the knowledge and experiences I learned so far from school and online, as well as a tentative contribution to my beloved open source community.
 
-## Performance
+### Performance
 
 Texo is a distilled version of PPFormulaNet-S and finetuned on UniMERNet-1M, hence it should preserve the most part of the performance compared to PPFormulaNet-S. Here is the evaluation results on the UniMERNet-Test dataset.
 
@@ -61,203 +246,6 @@ We only list the lightweight version for the SOTA models, as we can see in terms
 
  <img width="2035" height="480" alt="image" src="https://github.com/user-attachments/assets/273e115a-4bbf-4a0f-a3d5-54746c417fa7" />
 
-
-## Configure environment
-
-### macOS local OCR (no training)
-
-This fork includes a native menu-bar application for selecting an image,
-recognizing a clipboard image, or capturing a temporary screen region with
-global **Command-L**. Its white popover shows the image on the left and an
-editable recognition result on the right.
-The default **中文与公式** mode recognizes single-column Chinese/English prose
-and formulas together, producing Markdown suitable for Obsidian. Formula crops
-use the existing Texo model; prose uses macOS Vision and regions are detected
-with [Pix2Text MFD 1.5](https://huggingface.co/breezedeus/pix2text-mfd-1.5).
-Images stay on your Mac; no training or OCR service is required.
-
-Use Python 3.11 or 3.12 with Tk support. Check your interpreter first:
-`python3 -c 'import tkinter; print(tkinter.TkVersion)'`.
-If it reports a missing `_tkinter`, use a Python installation that includes Tk
-(for example, a Conda environment with `python=3.11 tk`).
-Chinese recognition also requires macOS 13+ and Apple Command Line Tools
-(`xcode-select --install` if they are missing). A small Vision helper compiles
-automatically on first use and is cached under `.local/bin`; a cold Swift module
-cache can make the first recognition take several minutes.
-
-```sh
-git clone --branch main https://github.com/ChriCheng/Texo.git
-cd Texo
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements-macos.txt
-.venv/bin/python scripts/python/hf_hub.py pull --mixed
-./launch_macos.command
-```
-
-After setup, use the application below or double-click `launch_macos.command`.
-
-For a local **Texo.app** that opens from Spotlight or Finder without a terminal:
-
-```sh
-.venv/bin/python scripts/python/build_macos_app.py --output /Applications/Texo.app
-open /Applications/Texo.app
-```
-
-If `/Applications` is not writable, use `--output ~/Applications/Texo.app`.
-After installation, press **Command-Space**, search **Texo** and press Return.
-Opening it again shows the existing popover. Texo stays in the menu bar without
-a Dock icon. Left-click or right-click its menu-bar icon to open the menu. Choose
-**显示／收起结果** or press **Command-Shift-;** to show or hide the result.
-**Esc** in the popover or clicking outside it only hides the popover;
-recognition and the global shortcuts remain available. Open the icon's menu and
-choose **退出 Texo**, or use **Command-Q** while Texo is active, to quit and release
-both shortcuts. To change them, choose **快捷键设置** in the icon's menu, click a recording
-button and press the new combination, then click **应用**. The two combinations
-must differ and include Command, Control or Option. Common editing shortcuts
-are reserved. Texo pauses its global shortcuts while settings are open;
-**取消** restores the saved combinations. **恢复默认** changes the draft, and
-**应用** makes it effective. Occupied combinations show an error without saving.
-The menu and screenshot button update immediately, and settings survive restart.
-
-The normal menu-bar icon uses the original logo's four scan corners and
-outlined formula, adapting to light or dark menu bars. During recognition it
-changes to a pie-style progress indicator after image acquisition. The sector
-smoothly fills as processing stages or formula regions finish, then holds
-until the next stage completes. It shows completed work, not estimated time.
-Completion, failure and cancellation restore the normal icon. Single-formula
-results display the selected `LaTeX`, `$LaTeX$` or `$$LaTeX$$` format directly;
-changing the format keeps edits and updates the displayed delimiters. Ordinary copying
-uses the same text, without adding another pair of delimiters.
-
-Open the icon's menu and enable **登录时自动启动** to launch Texo in the background
-after logging into this Mac. The popover stays hidden until requested. This
-creates only Texo's per-user entry at
-`~/Library/LaunchAgents/com.chricheng.texo.login.plist`; it has no `KeepAlive`, so
-quitting does not immediately restart Texo. Quitting preserves the next-login
-setting, and turning the setting off leaves the currently running app open.
-
-This is a small application for the current Mac: it embeds the existing Python
-runtime in the app process and reuses this checkout's `.venv`, model files and
-base Python installation. Keep those locations in place; rebuild the app if
-the project moves. It is not a standalone package for another computer.
-Startup diagnostics are appended to `.local/texo-app.log` in the project.
-
-The application has its own macOS screen-recording identity. On the first
-capture, allow **Texo** in System Settings → Privacy & Security → Screen
-Recording, then fully quit and reopen it. The previous terminal's authorization
-does not authorize the application. The local app is ad-hoc signed; rebuilding
-the native launcher can change its code identity and require authorizing it
-again. The switch can remain on even when the current signature or running
-process no longer has effective access. If capture is blocked, fully quit Texo,
-turn its Screen Recording switch off and back on, then reopen it. If this still
-fails, quit Texo and run `tccutil reset ScreenCapture com.chricheng.texo`, then
-reopen and authorize Texo again; this resets only Texo's permission record.
-Python backend updates only require restarting Texo and preserve the existing
-native app signature; rebuild when native app sources or the runtime paths
-change. Models and user images remain local.
-
-Choose an input in either the app or terminal-launched window:
-
-- **选择图片** opens a saved text or formula image.
-- **识别剪贴板** recognizes image data on the clipboard. On macOS,
-  **Command-Control-Shift-4** captures a selected region to the clipboard.
-- **截图识别 ⌘L** captures a region directly. Global **Command-L** triggers the
-  same capture while another app is in front. Texo must remain running; this
-  takes precedence over other apps' Command-L action. The popover hides before
-  region selection and stays hidden during recognition by default. When
-  recognition succeeds, Texo displays the captured image and result and copies
-  the result automatically. Use **Command-Shift-;** or the menu to inspect progress
-  while recognition is running. Quit Texo to release the shortcut.
-  A shortcut registration conflict is shown in the status line.
-
-Press **Esc** to cancel a capture and keep the previous result. Temporary
-screenshots are deleted after loading. If macOS blocks screen capture, allow
-screen recording for Texo.app, or for the terminal if launching from a terminal,
-in System Settings, then relaunch as prompted. Texo checks this
-permission before capture: a successful screenshot command alone can still
-return only desktop wallpaper when access to application content is denied.
-
-Choose the recognition mode in the menu before selecting an image or capturing.
-Texo.app remembers the mode and pure-formula copy format after restarting:
-
-- **中文与公式** keeps prose outside math, inserts `$...$` around inline formulas
-  and `$$...$$` around display formulas, and copies the complete Markdown. If
-  the recognized result contains only one formula and no prose, Texo.app uses
-  the pure-formula copy format instead, including its default `$$...$$` wrapper.
-  The result panel's format selector is disabled for results that include mixed prose.
-- **公式** recognizes one formula. Select **LaTeX**, **$LaTeX$**, or **$$LaTeX$$**
-  in the format menu to copy plain source, inline math, or display math. The
-  default pure-formula format in Texo.app is **$$LaTeX$$**.
-
-In Texo.app, file, clipboard and screenshot recognition stay hidden by default
-while OCR runs; the icon shows activity. Successful recognition displays the
-result and copies its format automatically. Use **Command-Shift-;** or the menu
-to inspect progress without waiting. Click **复制结果** again after checking or
-editing the result. Neither mode adds a trailing newline. Failure or cancellation
-leaves the existing clipboard intact.
-Changing the mode affects the next recognition and preserves the current
-result's copy behavior. The terminal-launched window uses its **复制结果** button;
-the CLI also omits the trailing newline.
-
-The native result editor supports **Command-A**, **Command-C/X/V**, **Command-Z**
-and **Command-Shift-Z** while it has keyboard focus. Manual edits and changes
-to copy delimiters can be undone. Each new recognition starts a new undo history.
-
-All settings appear directly in the icon's menu, with separators between groups.
-Under **默认复制方式**, check **普通复制** (the default) or **PPT 专用复制**.
-The two choices are mutually exclusive and survive restart. Recognition's
-automatic copy, the menu's **复制结果** action, and copying a selection in the
-editor follow this choice.
-The result panel always provides **复制公式** for LaTeX/Markdown text and
-**复制到 PPT** for rich Office content. Both use the current edited result,
-independently of the default. Command-C and the editor's Copy menu copy only
-the selection, using the default copy mode. Cut remains ordinary text editing.
-Ordinary copy produces the selected LaTeX/Markdown text; PPT copy preserves
-Chinese prose and converts math into rich content with editable Office equations.
-PPT copy supplies HTML with MathML and a Texo-private source representation;
-pasting it back into Texo restores the edited source. It does not supply a
-public raw LaTeX text fallback; use
-**复制公式** for Obsidian or other text editors. The converter runs locally using Pandoc
-(`brew install pandoc` if missing); a conversion error leaves the clipboard
-unchanged. Supported formula commands depend on Pandoc and PowerPoint's MathML
-importer. This is not a full LaTeX document compiler, and it does not transfer
-document themes or slide layouts.
-The empty-set alias `\empty` is normalized to `\emptyset`. Unsupported commands
-are named in the error message; conversion failure preserves the clipboard.
-
-`launch_macos.command` still opens the terminal-launched desktop window; closing
-that window quits that instance. Menu-bar residency and login startup belong to
-Texo.app. This fork's personal macOS version is maintained on
-**ChriCheng/Texo:main**. Develop changes on feature branches, such as
-`codex/macos-local-ocr`, and merge tested changes into this fork's `main`.
-Upstream updates from `alephpi/Texo` are reviewed and merged only when the user
-chooses; do not configure automatic upstream synchronization or push to upstream.
-
-The extra detector is approximately 80 MB and is stored as `model/mfd.onnx`.
-If already installed by Pix2Text, its existing
-`~/.pix2text/1.1/mfd-1.5-onnx/pix2text-mfd-1.5.onnx` cache is reused. Weights,
-Swift build products and user screenshots are not included in this repository.
-
-Texo's verified KaTeX aliases `\larr` and `\infin` are converted to the equivalent
-`\leftarrow` and `\infty` commands for Obsidian/MathJax. Cropped-away formula
-content is not reconstructed. You can also recognize a file directly:
-
-```sh
-.venv/bin/python main.py path/to/formula.png
-.venv/bin/python main.py --mode mixed path/to/chinese-and-math.png
-.venv/bin/python -m unittest discover -s tests -v
-# Optional: include the desktop callback and clipboard test in a GUI session.
-# Quit any running Texo instance first to release its global shortcuts.
-TEXO_TEST_GUI=1 .venv/bin/python -m unittest discover -s tests -v
-```
-
-The OCR integration tests use locally rendered formula, Chinese and mixed
-fixtures under `tests/fixtures`. Native Chinese and desktop tests require
-`TEXO_TEST_GUI=1` in a normal macOS session. Review output before using it:
-complex formulas, unusual fonts and low-resolution images can be misrecognized.
-Mixed reading order currently supports single-column crops; multi-column pages,
-tables and handwriting have not been validated.
-
 ### Full training environment
 
 ```sh
@@ -266,7 +254,7 @@ uv sync
 ```
 > For those who don't use uv, it worths to try it. For those who insist not to use, I guess you know how to adapt.
 
-## Download model
+### Download model
 ```sh
 # model only
 python scripts/python/hf_hub.py pull
@@ -276,17 +264,17 @@ python scripts/python/hf_hub.py pull
 python scripts/python/hf_hub.py pull --with_useful_ckpts
 ```
 
-## Inference
+### Inference
 Check [`demo.ipynb`](./demo.ipynb)
 
-## Training
+### Training
 
-### Requirements
+#### Requirements
 - Mine: 50G CPU memory, A40/L40S 46G.
 - Recommend: 50G CPU memory, 40G GPU memory.
 - Minimal: 20G CPU memory(with streaming dataloading) and 16G GPU memory(with accumulative gradient).
 
-### Download dataset (UniMER-1M)
+#### Download dataset (UniMER-1M)
 Following https://huggingface.co/datasets/wanderkid/UniMER_Dataset as what I've done
 
 If you are lazy, use the one that I arranged and normalized.
@@ -295,7 +283,7 @@ If you are lazy, use the one that I arranged and normalized.
 
 If you are interested in all the preprocessings, check [here](./data/tokenizer) and [here](./scripts/python/normalize.py), where I collected and sorted all the useful KaTeX commands.
 
-### Launch
+#### Launch
 We use `hydra` to manage training configurations and experiments.
 
 ```sh
@@ -316,34 +304,36 @@ python src/train.py --multirun --config-dir="./config" --config-name="train_slur
 ```
 See other training configurations in [config](./config/) directory.
 
-### Log
+#### Log
 The training results are stored in [outputs](./outputs) directiory. To visualize it, run
 
 ```sh
 tensorboard --logdir outputs
 ```
 
-### Figures
+#### Figures
 Some beautiful loss curves to give you an impression of the loss scale and the convergence process.
 
-#### Training loss
+##### Training loss
 <img src="./assets/train_loss.png">
 
-#### Validation loss
+##### Validation loss
 <img src="./assets/val_loss.png">
 
-#### BLEU
+##### BLEU
 <img src="./assets/BLEU.png">
 
-#### Edit distance
+##### Edit distance
 <img src="./assets/edit_distance.png">
 
-#### Learning rate
+##### Learning rate
 <img src="./assets/learning_rate.png">
 
-## Reproduce the whole work
+### Reproduce the whole work
 
 If you want to start from scratch, check my [notes](./TechnoSelection/notes.md)
+
+</details>
 
 ## Acknowledgements
 

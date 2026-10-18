@@ -206,10 +206,12 @@ to copy delimiters can be undone. Each new recognition starts a new undo history
 All settings appear directly in the icon's menu, with separators between groups.
 Under **默认复制方式**, check **普通复制** (the default) or **PPT 专用复制**.
 The two choices are mutually exclusive and survive restart. Recognition's
-automatic copy and the menu's **复制结果** action follow this choice.
+automatic copy, the menu's **复制结果** action, and copying a selection in the
+editor follow this choice.
 The result panel always provides **复制公式** for LaTeX/Markdown text and
 **复制到 PPT** for rich Office content. Both use the current edited result,
-independently of the default. Command-C in the editor copies selected text.
+independently of the default. Command-C and the editor's Copy menu copy only
+the selection, using the default copy mode. Cut remains ordinary text editing.
 Ordinary copy produces the selected LaTeX/Markdown text; PPT copy preserves
 Chinese prose and converts math into rich content with editable Office equations.
 PPT copy supplies HTML with MathML and a Texo-private source representation;

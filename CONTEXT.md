@@ -10,7 +10,7 @@ and formula screenshots into Markdown on macOS.
 **Copy format**: The recognition result copied as plain LaTeX, inline math enclosed in single dollar signs, or display math enclosed in double dollar signs. The native app defaults to display math and remembers the selection. No format includes a trailing newline.
 
 **Copy mode**: A saved, mutually exclusive default for automatic copy and the
-menu's copy action. The result panel has separate text and PPT copy buttons
+menu's copy action, and copying the editor selection. The result panel has separate text and PPT copy buttons
 that always use their named format and the current edited result.
 
 **PPT copy**: Preserves prose and converts formula source in the result into
@@ -23,6 +23,8 @@ Pasting it into Texo restores that source rather than importing MathML as HTML.
 **Result editing**: Standard text selection, copy, cut, paste, undo and redo
 within the focused result editor, including undo of manual edits and format
 changes. A newly recognized image starts a new editing history.
+Command-C and the editor's Copy action use the selected copy mode and the
+selection captured when copying. Cut retains synchronous plain-text behavior.
 
 **Mixed result**: Chinese/English prose in reading order, with detected inline
 formulas enclosed in single dollar signs and display formulas in double dollar

@@ -15,6 +15,7 @@ class NativeDesktopTests(unittest.TestCase):
         self.panel.get_format.return_value = 2
         self.panel.set_format.side_effect = lambda value: setattr(self.panel.get_format, "return_value", value)
         self.panel.get_result.return_value = ""
+        self.panel.get_copied_selection.return_value = ""
         self.panel.set_result.side_effect = lambda text, **options: setattr(self.panel.get_result, "return_value", text)
         self.statusbar.get_copy_mode.return_value = 0
         self.statusbar.set_copy_mode.side_effect = lambda value: setattr(self.statusbar.get_copy_mode, "return_value", value)
@@ -245,6 +246,49 @@ class NativeDesktopTests(unittest.TestCase):
         self.panel.copy_office.assert_called_once_with(payload)
         self.root.clipboard_clear.assert_not_called()
         self.assertFalse(self.window.busy)
+
+    def test_editor_copy_uses_exact_selection_without_reformatting_the_result(self):
+        self.window.result_mode = 1
+        self.panel.get_result.return_value = "$$whole + formula$$"
+        selected = " 选中 😀 $x$\n"
+        self.panel.get_copied_selection.return_value = selected
+        self.window.events.put(43)
+        self.window.poll()
+        self.root.clipboard_append.assert_called_once_with(selected)
+        self.panel.get_result.assert_not_called()
+        self.panel.set_result.assert_not_called()
+        self.panel.reset_undo.assert_not_called()
+
+    def test_editor_copy_uses_ppt_default_for_selected_source_only(self):
+        self.statusbar.get_copy_mode.return_value = 1
+        self.panel.get_result.return_value = "前文 $z$，选中 $x^2$，后文 $y$"
+        self.panel.get_copied_selection.return_value = "选中 $x^2$"
+        payload = dict(plain="选中 $x^2$", html="<p>选中 <math>x</math></p>")
+        with patch("texo.office.make_office_payload", return_value=payload) as convert, patch("texo.desktop.Thread", side_effect=lambda target, daemon: SimpleNamespace(start=target)):
+            self.window.events.put(43)
+            self.window.poll()
+        convert.assert_called_once_with("选中 $x^2$", pure_latex=False)
+        self.panel.copy_office.assert_called_once_with(payload)
+        self.root.clipboard_clear.assert_not_called()
+        self.panel.get_result.assert_not_called()
+        self.panel.set_result.assert_not_called()
+        self.panel.reset_undo.assert_not_called()
+
+    def test_empty_editor_selection_is_a_noop_even_with_ppt_default(self):
+        self.statusbar.get_copy_mode.return_value = 1
+        self.panel.get_result.return_value = "保留整段 $x$"
+        self.panel.set_status.reset_mock()
+        self.panel.set_busy.reset_mock()
+        with patch("texo.desktop.Thread") as worker:
+            self.assertFalse(self.window.copy(selection=True))
+        worker.assert_not_called()
+        self.assertFalse(self.window.busy)
+        self.panel.set_status.assert_not_called()
+        self.panel.set_busy.assert_not_called()
+        self.panel.get_result.assert_not_called()
+        self.panel.set_result.assert_not_called()
+        self.root.clipboard_clear.assert_not_called()
+        self.panel.copy_office.assert_not_called()
 
     def test_plain_button_copies_edits_even_when_default_is_ppt(self):
         self.statusbar.get_copy_mode.return_value = 1

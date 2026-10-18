@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <objc/runtime.h>
 #include <dlfcn.h>
 #include <math.h>
 #import "../scripts/macos/popover.m"
@@ -22,7 +23,9 @@ void TexoSetRecognitionMode(int mode) { }
 
 static int failures;
 static int selectedAction;
+static NSPasteboard *cutPasteboard;
 static void recordAction(int action) { selectedAction = action; }
+static id privateCutPasteboard(id object, SEL selector) { return cutPasteboard; }
 static void check(BOOL condition, const char *message) {
     fprintf(condition ? stdout : stderr, "%s %s\n", condition ? "PASS" : "FAIL", message);
     if (!condition) failures++;
@@ -143,6 +146,60 @@ int main(void) {
         check([view readSelectionFromPasteboard:board type:preferred] && [view.string isEqualToString:@"普通文本 $y$"],
               "ordinary paste keeps the native text import path");
         [board releaseGlobally];
+
+        const char *(*getCopiedSelection)(void) = dlsym(RTLD_DEFAULT, "TexoPopoverGetCopiedSelection");
+        check(getCopiedSelection != NULL, "native editor exposes source captured by the copy gesture");
+        NSString *selectionText = @"选中 😀 $x$";
+        TexoPopoverSetResult("前文 选中 😀 $x$ 后文");
+        NSRange selectionRange = [view.string rangeOfString:selectionText];
+        [view setSelectedRange:selectionRange];
+        if (getCopiedSelection) check(strcmp(getCopiedSelection(), "") == 0, "copied-selection getter is empty before a copy gesture");
+        BOOL copyOverridden = class_getMethodImplementation(TexoResultView.class, @selector(copy:)) !=
+                              class_getMethodImplementation(NSTextView.class, @selector(copy:));
+        check(copyOverridden, "editor copy dispatches the saved copy mode instead of native plain clipboard writes");
+        if (copyOverridden) {
+            popoverController.callback = recordAction;
+            NSString *beforeCopy = view.string;
+            selectedAction = 0;
+            [view performKeyEquivalent:key(@"c", NSEventModifierFlagCommand, window)];
+            check(selectedAction == 43 && [view.string isEqualToString:beforeCopy] && NSEqualRanges(view.selectedRange, selectionRange),
+                  "Command-C dispatches selection copy without modifying text or selection");
+            [view setSelectedRange:NSMakeRange(0, 0)];
+            if (getCopiedSelection) check([[NSString stringWithUTF8String:getCopiedSelection()] isEqualToString:selectionText],
+                                         "copy snapshot keeps exact Unicode after the live selection changes");
+            [view setSelectedRange:selectionRange];
+            selectedAction = 0;
+            [view copy:nil];
+            check(selectedAction == 43, "context-menu copy dispatches the same selection action");
+            selectedAction = 0;
+            [view setSelectedRange:NSMakeRange(selectionRange.location, 0)];
+            [view copy:nil];
+            check(selectedAction == 0, "copy without a selection does not dispatch an operation");
+        }
+
+        // Redirect this test process's native copy accessor before testing cut.
+        // The real general pasteboard is never obtained or modified.
+        cutPasteboard = [NSPasteboard pasteboardWithUniqueName];
+        Method generalAccessor = class_getClassMethod(NSPasteboard.class, @selector(generalPasteboard));
+        IMP originalAccessor = method_setImplementation(generalAccessor, (IMP)privateCutPasteboard);
+        @try {
+            TexoPopoverSetResult("before selected after");
+            TexoPopoverResetUndo();
+            [view setSelectedRange:[view.string rangeOfString:@"selected"]];
+            selectedAction = 0;
+            [view cut:nil];
+            check([[cutPasteboard stringForType:NSPasteboardTypeString] isEqualToString:@"selected"],
+                  "cut synchronously copies its source to the redirected private pasteboard");
+            check(selectedAction == 0 && [view.string isEqualToString:@"before  after"],
+                  "cut deletes after synchronous plain copy without dispatching an asynchronous copy");
+            finishUndoGroup(view);
+            if (view.undoManager.canUndo) [view.undoManager undo];
+            check([view.string isEqualToString:@"before selected after"], "cut deletion remains undoable");
+        } @finally {
+            method_setImplementation(generalAccessor, originalAccessor);
+            [cutPasteboard releaseGlobally];
+            cutPasteboard = nil;
+        }
 
         ClipboardSpyView *spy = [[ClipboardSpyView alloc] initWithFrame:NSMakeRect(0, 0, 100, 50)];
         [window.contentView addSubview:spy];

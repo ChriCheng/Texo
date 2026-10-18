@@ -24,9 +24,23 @@ typedef void (*TexoPopoverCallback)(int);
 
 @interface TexoResultView : NSTextView
 @property(nonatomic, weak) NSPopover *popover;
+@property(nonatomic, copy) void (^copySelectionHandler)(void);
+@property(nonatomic, copy) NSString *copiedSelection;
 @end
 
 @implementation TexoResultView
+- (void)copy:(id)sender {
+    if (self.selectedRange.length && self.copySelectionHandler) {
+        self.copiedSelection = [self.string substringWithRange:self.selectedRange];
+        self.copySelectionHandler();
+    }
+}
+- (void)cut:(id)sender {
+    if (self.editable && self.selectedRange.length) {
+        [super copy:sender];
+        [self delete:sender];
+    }
+}
 - (NSArray<NSPasteboardType> *)readablePasteboardTypes {
     return [@[@"com.chricheng.texo.source"] arrayByAddingObjectsFromArray:[super readablePasteboardTypes]];
 }
@@ -121,6 +135,11 @@ typedef void (*TexoPopoverCallback)(int);
     scroll.hasVerticalScroller = YES;
     scroll.drawsBackground = NO;
     self.result = [[TexoResultView alloc] initWithFrame:scroll.contentView.bounds];
+    __weak TexoPopoverController *controller = self;
+    self.result.copySelectionHandler = ^{
+        TexoPopoverCallback callback = controller.callback;
+        if (callback) callback(43);
+    };
     self.result.font = [NSFont monospacedSystemFontOfSize:15 weight:NSFontWeightRegular];
     self.result.textColor = NSColor.textColor;
     self.result.insertionPointColor = NSColor.textColor;
@@ -321,6 +340,12 @@ const char *TexoPopoverGetResult(void) {
     }
     popoverController.resultSnapshot = popoverController.result.string;
     return popoverController.resultSnapshot.UTF8String;
+}
+
+__attribute__((visibility("default")))
+const char *TexoPopoverGetCopiedSelection(void) {
+    if (!NSThread.isMainThread || !popoverController) return "";
+    return (popoverController.result.copiedSelection ?: @"").UTF8String;
 }
 
 __attribute__((visibility("default")))

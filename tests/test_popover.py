@@ -68,11 +68,31 @@ class NativePopoverTests(unittest.TestCase):
         popover.set_format(1)
         self.library.TexoPopoverSetFormat.assert_called_once_with(0)
 
+    def test_unicode_copied_selection_and_empty_native_snapshot(self):
+        popover = NativePopover(lambda event: None)
+        text = "选中的公式 𝑥² 与中文"
+        self.library.TexoPopoverGetCopiedSelection.return_value = text.encode("utf-8")
+        self.assertEqual(popover.get_copied_selection(), text)
+        self.assertEqual(self.library.TexoPopoverGetCopiedSelection.argtypes, [])
+        self.assertIs(self.library.TexoPopoverGetCopiedSelection.restype, ctypes.c_char_p)
+        self.library.TexoPopoverGetCopiedSelection.return_value = None
+        self.assertEqual(popover.get_copied_selection(), "")
+        popover.close()
+        self.library.TexoPopoverGetCopiedSelection.reset_mock()
+        self.assertEqual(popover.get_copied_selection(), "")
+        self.library.TexoPopoverGetCopiedSelection.assert_not_called()
+
     def test_missing_launcher_symbols_explains_how_to_start(self):
         with patch("texo.popover.ctypes.CDLL", return_value=object()):
             self.assertFalse(NativePopover.available())
             with self.assertRaisesRegex(RuntimeError, "新版 Texo.app"):
                 NativePopover(lambda event: None)
+
+    def test_missing_copied_selection_symbol_requires_the_updated_launcher(self):
+        del self.library.TexoPopoverGetCopiedSelection
+        self.assertFalse(NativePopover.available())
+        with self.assertRaisesRegex(RuntimeError, "新版 Texo.app"):
+            NativePopover(lambda event: None)
 
     def test_previous_office_abi_requires_the_updated_launcher(self):
         self.library.TexoCopyOffice.return_value = True
@@ -115,6 +135,24 @@ class NativePopoverTests(unittest.TestCase):
         self.assertEqual(len(failures), 1)
         self.assertIn("主线程", failures[0])
         self.library.TexoPopoverSetFormat.assert_not_called()
+        popover.close()
+
+    def test_copied_selection_reads_require_the_main_thread(self):
+        popover = NativePopover(lambda event: None)
+        failures = []
+
+        def read_copied_selection():
+            try:
+                popover.get_copied_selection()
+            except RuntimeError as error:
+                failures.append(str(error))
+
+        worker = Thread(target=read_copied_selection)
+        worker.start()
+        worker.join()
+        self.assertEqual(len(failures), 1)
+        self.assertIn("主线程", failures[0])
+        self.library.TexoPopoverGetCopiedSelection.assert_not_called()
         popover.close()
 
     def test_new_result_clears_undo_but_format_edits_do_not(self):

@@ -15,6 +15,7 @@ _API = (
     ("TexoPopoverSetImage", [ctypes.c_void_p, ctypes.c_size_t], None),
     ("TexoPopoverSetResult", [ctypes.c_char_p], None),
     ("TexoPopoverGetResult", [], ctypes.c_char_p),
+    ("TexoPopoverGetCopiedSelection", [], ctypes.c_char_p),
     ("TexoPopoverSetStatus", [ctypes.c_char_p], None),
     ("TexoPopoverSetBusy", [ctypes.c_bool], None),
     ("TexoPopoverGetMode", [], ctypes.c_int),
@@ -109,6 +110,12 @@ class NativePopover:
         if not self.installed:
             return ""
         return (self.library.TexoPopoverGetResult() or b"").decode("utf-8")
+
+    def get_copied_selection(self):
+        _require_main_thread()
+        if not self.installed:
+            return ""
+        return (self.library.TexoPopoverGetCopiedSelection() or b"").decode("utf-8")
 
     def set_status(self, text):
         _require_main_thread()

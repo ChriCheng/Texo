@@ -139,7 +139,7 @@ class NativeOCRWindow:
             self.statusbar.set_progress(-1)
 
     def poll(self):
-        actions = {1: self.toggle, 2: self.screenshot, 3: self.clipboard, 4: self.toggle_login, 5: self.root.destroy, 6: self.choose, 7: lambda: self.copy(copy_mode=0), 9: lambda: self.copy(copy_mode=1), 42: self.copy, 30: self.open_shortcut_settings, 31: self.save_shortcut_settings, 32: self.cancel_shortcut_settings}
+        actions = {1: self.toggle, 2: self.screenshot, 3: self.clipboard, 4: self.toggle_login, 5: self.root.destroy, 6: self.choose, 7: lambda: self.copy(copy_mode=0), 9: lambda: self.copy(copy_mode=1), 42: self.copy, 43: lambda: self.copy(selection=True), 30: self.open_shortcut_settings, 31: self.save_shortcut_settings, 32: self.cancel_shortcut_settings}
         while True:
             try:
                 event = self.events.get_nowait()
@@ -306,10 +306,12 @@ class NativeOCRWindow:
             self.panel.set_result(text)
         return text
 
-    def copy(self, automatic=False, copy_mode=None):
+    def copy(self, automatic=False, copy_mode=None, selection=False):
         if self.busy or self.shortcuts_active:
             return False
-        text = self.format_result()
+        text = self.panel.get_copied_selection() if selection else self.format_result()
+        if not text:
+            return False
         if automatic:
             self.panel.reset_undo()
         if copy_mode is None:

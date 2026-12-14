@@ -9,6 +9,8 @@ import shutil
 import subprocess
 import xml.etree.ElementTree as ET
 
+from texo.latex import single_formula
+
 
 _MATH = re.compile(r"<math\b.*?</math>", re.DOTALL)
 _HTML_TAGS = set("p br span div em strong code pre ul ol li blockquote hr h1 h2 h3 h4 h5 h6 table thead tbody tr th td del sup sub dl dt dd a".split())
@@ -48,20 +50,11 @@ class _OfficeHTML(HTMLParser):
 
 
 def _pandoc():
-    for candidate in (shutil.which("pandoc"), "/opt/homebrew/bin/pandoc", "/usr/local/bin/pandoc"):
+    local = Path(__file__).resolve().parents[2] / ".local/bin/pandoc"
+    for candidate in (shutil.which("pandoc"), "/opt/homebrew/bin/pandoc", "/usr/local/bin/pandoc", str(local)):
         if candidate and Path(candidate).is_file() and os.access(candidate, os.X_OK):
             return candidate
     raise RuntimeError("PPT 复制需要本机 Pandoc，未找到可执行文件。请先安装 Pandoc 后重试；剪贴板未修改。")
-
-
-def _unwrap_latex(text):
-    for opening, closing in (("$$", "$$"), ("$", "$"), (r"\(", r"\)"), (r"\[", r"\]")):
-        if text.startswith(opening) and text.endswith(closing) and len(text) > len(opening) + len(closing):
-            before_close = text[:-len(closing)]
-            escapes = len(before_close) - len(before_close.rstrip("\\"))
-            if escapes % 2 == 0:
-                return text[len(opening):-len(closing)].strip()
-    return text
 
 
 def make_office_payload(text, pure_latex=False):
@@ -74,7 +67,15 @@ def make_office_payload(text, pure_latex=False):
     plain = text.strip()
     if not plain:
         raise ValueError("结果为空，请先识别图片。")
-    source = f"$$\n{_unwrap_latex(plain)}\n$$" if pure_latex else plain
+    source = plain
+    if pure_latex:
+        body = single_formula(plain)
+        if body == "":
+            raise ValueError("公式为空，剪贴板未修改。")
+        if body is not None and plain.startswith(("$", r"\(")) and not plain.startswith("$$"):
+            source = "$" + body + "$"
+        else:
+            source = "$$\n" + (plain if body is None else body) + "\n$$"
     command = [_pandoc(), "--from=markdown+tex_math_dollars+tex_math_single_backslash+hard_line_breaks-raw_html-raw_tex",
                "--to=html5", "--mathml", "--wrap=none", "--fail-if-warnings", "--sandbox"]
     try:

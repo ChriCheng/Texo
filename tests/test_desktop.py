@@ -12,11 +12,15 @@ class NativeDesktopTests(unittest.TestCase):
     def setUp(self):
         self.root, self.panel, self.statusbar = Mock(), Mock(), Mock()
         self.panel.get_mode.return_value = 0
+        self.panel.set_mode.side_effect = lambda value: setattr(self.panel.get_mode, "return_value", value)
         self.panel.get_format.return_value = 2
         self.panel.set_format.side_effect = lambda value: setattr(self.panel.get_format, "return_value", value)
         self.panel.get_result.return_value = ""
         self.panel.set_result.side_effect = lambda text, **options: setattr(self.panel.get_result, "return_value", text)
         self.statusbar.get_copy_mode.return_value = 0
+        clipboard_count = patch("texo.desktop.clipboard_change_count", return_value=1)
+        self.change_count = clipboard_count.start()
+        self.addCleanup(clipboard_count.stop)
         self.statusbar.set_copy_mode.side_effect = lambda value: setattr(self.statusbar.get_copy_mode, "return_value", value)
         self.statusbar.get_shortcuts.return_value = [
             dict(key_code=37, modifiers=256, label="⌘L"),
@@ -27,6 +31,77 @@ class NativeDesktopTests(unittest.TestCase):
             patched.start()
             self.addCleanup(patched.stop)
         self.window = NativeOCRWindow(self.root, ROOT / "model", Mock(), Mock())
+
+    def test_menu_and_popover_mode_changes_enable_format_before_first_input(self):
+        for event in (21, 8):
+            with self.subTest(event=event):
+                self.window.result_mode = 0
+                self.panel.get_mode.return_value = int(event == 8)
+                self.window.events.put(event)
+                self.window.poll()
+                self.panel.set_result_mode.assert_called_with(1)
+                self.assertEqual(self.window.result_mode, 1)
+                self.root.clipboard_clear.assert_not_called()
+
+    def test_preselected_mode_and_format_control_automatic_output_for_each_image(self):
+        self.window.open_image.return_value = Image.new("RGB", (24, 16), "red")
+        for mode, name, raw in ((1, "formula", "x"), (0, "mixed", "$$x$$"), (0, "mixed", r"\(x\)")):
+            for index, expected in enumerate(("x", "$x$", "$$x$$")):
+                with self.subTest(mode=name, raw=raw, index=index):
+                    self.window.events.put(20 + mode)
+                    self.window.events.put(10 + index)
+                    self.window.poll()
+                    self.window.recognize.return_value = raw
+                    self.root.clipboard_append.reset_mock()
+                    with patch("texo.desktop.Thread", side_effect=lambda target, daemon: SimpleNamespace(start=target)):
+                        self.window.start("fixture", "测试")
+                        self.window.poll()
+                    self.assertEqual(self.window.recognize.call_args.args[2], name)
+                    self.assertEqual(self.panel.get_result(), expected)
+                    self.root.clipboard_append.assert_called_once_with(expected)
+                    self.assertIn(expected.replace("x", "LaTeX"), self.panel.set_status.call_args.args[0])
+
+    def test_format_change_refreshes_only_the_last_texo_plain_copy(self):
+        self.window.events.put(("result", "$$x$$", 1, None))
+        self.window.poll()
+        self.panel.get_result.return_value = r"\[y\]"
+        self.window.events.put(11)
+        self.window.poll()
+        self.assertEqual(self.panel.get_result(), "$y$")
+        self.root.clipboard_append.assert_called_with("$y$")
+        self.panel.reset_undo.assert_called_once()
+        self.change_count.return_value = 2  # Another app copied something, even possibly identical text.
+        self.window.events.put(10)
+        self.window.poll()
+        self.assertEqual(self.panel.get_result(), "y")
+        self.assertEqual(self.root.clipboard_append.call_count, 2)
+        self.assertIn("剪贴板", self.panel.set_status.call_args.args[0])
+        self.root.clipboard_get.assert_not_called()
+
+    def test_format_change_is_safe_with_unknown_clipboard_owner_or_ppt_mode(self):
+        self.change_count.return_value = None
+        self.window.events.put(("result", "$$x$$", 1, None))
+        self.window.events.put(11)
+        self.window.events.put(41)
+        self.window.events.put(10)
+        self.window.poll()
+        self.root.clipboard_append.assert_called_once_with("$$x$$")
+        self.panel.copy_office.assert_not_called()
+        self.assertEqual(self.panel.get_result(), "x")
+
+    def test_changing_next_mode_does_not_reformat_existing_prose(self):
+        self.window.events.put(("result", "中文 $x$", 1, None))
+        self.window.events.put(21)
+        self.window.events.put(12)
+        self.window.poll()
+        self.assertEqual(self.window.result_mode, 0)
+        # Preselect the next formula format without changing the previous Markdown.
+        self.panel.set_result_mode.assert_called_with(1)
+        self.assertEqual(self.panel.get_result(), "中文 $x$")
+        self.root.clipboard_append.assert_called_once_with("中文 $x$")
+        self.window.events.put(20)
+        self.window.poll()
+        self.panel.set_result_mode.assert_called_with(0)
 
     def test_start_keeps_panel_hidden_until_success_and_copies_before_show(self):
         self.panel.get_mode.return_value = 1

@@ -8,6 +8,10 @@ and formula screenshots into Markdown on macOS.
 **Recognition result**: The formula source decoded from an image, with equivalent command aliases made compatible with the user's math renderer. It does not reconstruct content outside the image.
 
 **Copy format**: The recognition result copied as plain LaTeX, inline math enclosed in single dollar signs, or display math enclosed in double dollar signs. The native app defaults to display math and remembers the selection. No format includes a trailing newline.
+The format can be selected before the first input in either recognition mode.
+When reformatting a single formula, the native app refreshes its last ordinary
+copy only if the system clipboard change count is still the same. The user can
+always explicitly copy the edited result.
 
 **Copy mode**: A saved, mutually exclusive choice between ordinary text copy
 (the default) and PPT copy, used by both manual and automatic copy.

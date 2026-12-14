@@ -13,6 +13,22 @@ from texo.chinese import _native_helper, _pixel_box, recognize_text
 
 
 class ChineseBoundaryTests(unittest.TestCase):
+    def test_restore_only_visible_word_gaps_between_chinese_and_ascii(self):
+        for gap, text, expected in ((10, "A中", "A 中"), (2, "A中", "A中"), (10, "中9", "中 9"),
+                                    (10, "中文", "中文"), (10, "中。", "中。"), (10, "12", "12")):
+            with self.subTest(gap=gap, text=text):
+                image = Image.new("RGB", (48, 24), "white")
+                image.paste("black", (4, 3, 24 - gap // 2, 21))
+                image.paste("black", (24 + gap // 2, 3, 44, 21))
+                chars = [{"text": c, "box": [i * 0.5, 0, 0.5, 1]} for i, c in enumerate(text)]
+                line = {"text": text, "box": [0, 0, 1, 1], "chars": chars}
+                with patch("texo.chinese.sys.platform", "darwin"), patch("texo.chinese._native_helper"), \
+                        patch("texo.chinese.subprocess.run", return_value=subprocess.CompletedProcess([], 0, "[]", "")), \
+                        patch("texo.chinese.json.loads", return_value=[line]):
+                    result = recognize_text(image)[0]
+                self.assertEqual(result["text"], expected)
+                self.assertEqual("".join(c["text"] for c in result["chars"]), expected)
+
     def test_coordinates_flip_y_axis_and_clamp_to_image(self):
         self.assertEqual(_pixel_box([0.1, 0.2, 0.3, 0.4], (100, 200)), [10, 80, 40, 160])
         self.assertEqual(_pixel_box([-0.1, -0.1, 1.2, 1.2], (100, 200)), [0, 0, 100, 200])

@@ -9,6 +9,29 @@ from threading import current_thread, main_thread
 from PIL import Image, ImageGrab
 
 
+def clipboard_change_count():
+    """Check NSPasteboard ownership without reading another application's content."""
+    if sys.platform != "darwin" or current_thread() is not main_thread():
+        return None
+    try:
+        # AppKit is already loaded by Texo.app. No PyObjC or launcher rebuild required.
+        objc = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
+        ptr = ctypes.c_void_p
+        lookup = ctypes.CFUNCTYPE(ptr, ctypes.c_char_p)
+        get_class = lookup(("objc_getClass", objc))
+        selector = lookup(("sel_registerName", objc))
+        send = ctypes.CFUNCTYPE(ptr, ptr, ptr)(("objc_msgSend", objc))
+        get_integer = ctypes.CFUNCTYPE(ctypes.c_long, ptr, ptr)(("objc_msgSend", objc))
+        board = send(get_class(b"NSPasteboard"), selector(b"generalPasteboard"))
+        if board:
+            count = get_integer(board, selector(b"changeCount"))
+            if count > 0:
+                return count
+    except (OSError, AttributeError):
+        pass
+    return None
+
+
 def read_clipboard_image():
     image = ImageGrab.grabclipboard()
     if not isinstance(image, Image.Image):

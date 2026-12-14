@@ -2,6 +2,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -9,6 +10,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = Path(__file__).with_name("vision.swift")
+_SCRIPT_BOUNDARY = re.compile(r"[\u4e00-\u9fff][a-zA-Z0-9]|[a-zA-Z0-9][\u4e00-\u9fff]")
 
 
 def _native_helper():
@@ -45,6 +47,31 @@ def _pixel_box(box, size):
     return [max(0, min(limit, round(value))) for value, limit in zip(values, (image_width, image_height, image_width, image_height))]
 
 
+def _restore_word_spaces(image, line):
+    """Vision sometimes drops a visible space where Chinese and Latin scripts meet."""
+    chars = line["chars"]
+    if not _SCRIPT_BOUNDARY.search(line["text"]) or "".join(c["text"] for c in chars) != line["text"]:
+        return
+    spaced = []
+    for char in chars:
+        if spaced and _SCRIPT_BOUNDARY.fullmatch(spaced[-1]["text"] + char["text"]):
+            a, b = spaced[-1]["box"], char["box"]
+            top, bottom = max(a[1], b[1]), min(a[3], b[3])
+            height = bottom - top
+            if height >= 8 and a[0] < a[2] < b[2] and a[0] < b[0] < b[2]:
+                # Look for actual whitespace between the ink, not a gap between
+                # adjacent Vision boxes (they often touch or overlap).
+                cut = (a[2] + b[0]) // 2
+                ink = image.crop((a[0], top, b[2], bottom)).convert("L").point(lambda p: 255 if p < 160 else 0)
+                left = ink.crop((0, 0, cut - a[0], height)).getbbox()
+                right = ink.crop((cut - a[0], 0, ink.width, height)).getbbox()
+                if left and right and cut + right[0] - (a[0] + left[2]) >= 0.30 * height:
+                    spaced.append({"text": " ", "box": [a[0] + left[2], top, cut + right[0], bottom]})
+        spaced.append(char)
+    line["chars"] = spaced
+    line["text"] = "".join(c["text"] for c in spaced)
+
+
 def recognize_text(image):
     """Return Vision lines and source-ordered character boxes in PIL pixel coordinates."""
     if sys.platform != "darwin":
@@ -73,6 +100,7 @@ def recognize_text(image):
                 if not isinstance(character["text"], str):
                     raise ValueError("无效的识别文字")
                 character["box"] = _pixel_box(character["box"], image.size)
+            _restore_word_spaces(image, line)
         return lines
     except (ValueError, KeyError, TypeError) as error:
         raise RuntimeError("中文识别返回了无效结果，请重试。") from error

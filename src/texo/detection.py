@@ -11,6 +11,17 @@ def _load_model(path):
     return cv2.dnn.readNetFromONNX(str(path))
 
 
+def _inside_display(candidate, display):
+    # IoU misses a short inline prediction covering just the tail of a display.
+    if display["type"] != "isolated" or display["score"] <= candidate["score"]:
+        return False
+    x1, y1, x2, y2 = candidate["box"]
+    left, top, right, bottom = display["box"]
+    width = max(0, min(x2, right) - max(x1, left))
+    height = max(0, min(y2, bottom) - max(y1, top))
+    return width * height >= 0.95 * (x2 - x1) * (y2 - y1)
+
+
 def _decode_boxes(predictions, scale, padding, size):
     scores = predictions[:, 4:].max(axis=1)
     labels = predictions[:, 4:].argmax(axis=1)
@@ -32,7 +43,8 @@ def _decode_boxes(predictions, scale, padding, size):
         box = [max(0, int(x1)), max(0, int(y1)), min(width, int(x2)), min(height, int(y2))]
         if box[2] > box[0] and box[3] > box[1]:
             results.append({"box": box, "type": ("embedding", "isolated")[labels[index]], "score": float(scores[index])})
-    return sorted(results, key=lambda result: (result["box"][1], result["box"][0]))
+    distinct = [r for r in results if r["type"] != "embedding" or not any(_inside_display(r, d) for d in results)]
+    return sorted(distinct, key=lambda result: (result["box"][1], result["box"][0]))
 
 
 def detect_formulas(image, model_path=None):

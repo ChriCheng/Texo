@@ -125,9 +125,14 @@ changes to a pie-style progress indicator after image acquisition. The sector
 smoothly fills as processing stages or formula regions finish, then holds
 until the next stage completes. It shows completed work, not estimated time.
 Completion, failure and cancellation restore the normal icon. Single-formula
-results display the selected `LaTeX`, `$LaTeX$` or `$$LaTeX$$` format directly;
-changing the format keeps edits and updates the displayed delimiters. Ordinary copying
-uses the same text, without adding another pair of delimiters.
+results display the selected `LaTeX`, `$LaTeX$` or `$$LaTeX$$` format directly.
+You can select a format before loading an image. The completion message names
+the format copied. Switching formats keeps your edits and replaces one complete
+pair of `$…$`, `$$…$$`, `\(…\)` or `\[…\]` markers. Escaped dollars are preserved.
+In ordinary copy mode, changing the format also refreshes the clipboard when
+Texo's last copy is still there. Texo checks the macOS clipboard change count
+without reading its contents. If another copy has intervened or the count is
+unavailable, click **复制结果** to copy the updated formula.
 
 Open the icon's menu and enable **登录时自动启动** to launch Texo in the background
 after logging into this Mac. The popover stays hidden until requested. This
@@ -184,7 +189,8 @@ Texo.app remembers the mode and pure-formula copy format after restarting:
   and `$$...$$` around display formulas, and copies the complete Markdown. If
   the recognized result contains only one formula and no prose, Texo.app uses
   the pure-formula copy format instead, including its default `$$...$$` wrapper.
-  The result panel's format selector is disabled for results that include mixed prose.
+  With mixed prose in the panel the selector is disabled until you select
+  **公式** for the next recognition. The current Markdown stays intact.
 - **公式** recognizes one formula. Select **LaTeX**, **$LaTeX$**, or **$$LaTeX$$**
   in the format menu to copy plain source, inline math, or display math. The
   default pure-formula format in Texo.app is **$$LaTeX$$**.
@@ -211,9 +217,11 @@ The menu's **复制结果** action follows it too; Command-C in the editor still
 the selected text normally.
 Ordinary copy produces the selected LaTeX/Markdown text; PPT copy preserves
 Chinese prose and converts math into rich content with editable Office equations.
-The copy button changes to **复制到 PPT** in PPT mode. Manual copy uses the current
-edited result. The converter runs locally using Pandoc
-(`brew install pandoc` if missing); a conversion error leaves the clipboard
+The copy button changes to **复制到 PPT** in PPT mode. After editing or switching
+formats, click it to regenerate the rich content. Inline and display formulas
+use the corresponding MathML layout. The converter runs locally using Pandoc.
+Install it with `brew install pandoc` or put the executable for this Mac at
+`.local/bin/pandoc` in this checkout. A conversion error leaves the clipboard
 unchanged. Supported formula commands depend on Pandoc and PowerPoint's MathML
 importer. This is not a full LaTeX document compiler, and it does not transfer
 document themes or slide layouts.
@@ -243,6 +251,12 @@ content is not reconstructed. You can also recognize a file directly:
 # Quit any running Texo instance first to release its global shortcuts.
 TEXO_TEST_GUI=1 .venv/bin/python -m unittest discover -s tests -v
 ```
+
+OCR adjusts the contrast of dim paper and the polarity of dark screenshots
+before recognition. Transparent images with light lettering use a contrasting
+background. Mixed mode skips Vision when one formula covers all the ink. If
+both passes find nothing, Texo retries detection after trimming margins and
+accepts only a single high-confidence region covering the crop.
 
 The OCR integration tests use locally rendered formula, Chinese and mixed
 fixtures under `tests/fixtures`. Native Chinese and desktop tests require

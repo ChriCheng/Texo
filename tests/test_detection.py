@@ -16,6 +16,17 @@ if not MODEL.is_file():
 
 
 class DetectionTests(unittest.TestCase):
+    def test_weaker_inline_detection_inside_a_display_does_not_duplicate_its_tail(self):
+        # A low IoU can hide near-total containment of the smaller prediction.
+        predictions = np.array([
+            [120, 40, 220, 50, 0.05, 0.91],
+            [191, 41, 76, 50, 0.51, 0.05],
+            [261, 41, 56, 40, 0.73, 0.05],
+        ], dtype=np.float32)
+        results = _decode_boxes(predictions, 1, (0, 0), (300, 80))
+        self.assertEqual([item["type"] for item in results], ["isolated", "embedding"])
+        self.assertEqual(results[1]["box"], [231, 19, 291, 63])
+
     def test_padding_scale_clipping_and_overlapping_detections(self):
         predictions = np.array([
             [110, 70, 220, 100, 0.9, 0.1],

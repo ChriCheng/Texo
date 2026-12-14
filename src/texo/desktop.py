@@ -1,24 +1,13 @@
 from io import BytesIO
 from queue import Empty, Queue
-import re
 from threading import Thread
 import time
 
-from texo.latex import normalize_latex
+from texo.latex import DELIMITERS, FORMAT_LABELS, format_result, single_formula
 from texo.login import login_enabled, set_login_enabled
-from texo.macos import GlobalHotkey, capture_image, read_clipboard_image
+from texo.macos import GlobalHotkey, capture_image, clipboard_change_count, read_clipboard_image
 from texo.popover import NativePopover
 from texo.statusbar import StatusBar
-
-
-def _single_formula(text):
-    for delimiter in ("$$", "$"):
-        if len(text) >= 2 * len(delimiter) and text.startswith(delimiter) and text.endswith(delimiter):
-            latex = text[len(delimiter):-len(delimiter)].strip()
-            # Escaped dollars are formula text; unescaped dollars delimit other content.
-            if not re.search(r"(?<!\\)(?:\\\\)*\$", latex):
-                return latex
-    return None
 
 
 class NativeOCRWindow:
@@ -29,6 +18,7 @@ class NativeOCRWindow:
         self.recognize, self.open_image = recognize, open_image
         self.events = Queue()
         self.busy = self.interaction_active = self.login_busy = False
+        self.copied_change_count = None
         self.shortcuts_active = False
         self.hotkeys = []
         self.statusbar = StatusBar(self.events.put)
@@ -40,7 +30,7 @@ class NativeOCRWindow:
         if mode is not None:
             self.panel.set_mode(0 if mode == "mixed" else 1)
         self.result_mode = self.panel.get_mode()
-        self.panel.set_result_mode(self.result_mode)
+        self._refresh_format_selector("")
         root.bind("<Destroy>", self.close, add="+")
         root.createcommand("::tk::mac::ReopenApplication", self.show)
         root.createcommand("::tk::mac::Quit", root.destroy)
@@ -138,6 +128,12 @@ class NativeOCRWindow:
         if not busy:
             self.statusbar.set_progress(-1)
 
+    def _refresh_format_selector(self, text):
+        # This native flag just enables the format selector. Keep the current
+        # result's copy behavior separate from the next recognition mode.
+        enabled = not text.strip() or self.result_mode == 1 or self.panel.get_mode() == 1
+        self.panel.set_result_mode(int(enabled))
+
     def poll(self):
         actions = {1: self.toggle, 2: self.screenshot, 3: self.clipboard, 4: self.toggle_login, 5: self.root.destroy, 6: self.choose, 7: self.copy, 30: self.open_shortcut_settings, 31: self.save_shortcut_settings, 32: self.cancel_shortcut_settings}
         while True:
@@ -147,11 +143,19 @@ class NativeOCRWindow:
                 break
             if isinstance(event, int):
                 if 10 <= event <= 12:
-                    self.panel.set_format(event - 10)
-                    self.format_result()
+                    self.change_format(event - 10)
                     continue
-                if event in (20, 21):
-                    self.panel.set_mode(event - 20)
+                if event in (8, 20, 21):
+                    # Event 8 is sent after the popover has changed its own selection.
+                    if event != 8:
+                        self.panel.set_mode(event - 20)
+                    if not self.busy:
+                        text = self.panel.get_result()
+                        if not text.strip():
+                            self.result_mode = self.panel.get_mode()
+                        self._refresh_format_selector(text)
+                        mode = "公式" if self.panel.get_mode() else "中文与公式"
+                        self.panel.set_status(f"下次识别使用「{mode}」模式。")
                     continue
                 if event in (40, 41):
                     self.statusbar.set_copy_mode(event - 40)
@@ -177,16 +181,15 @@ class NativeOCRWindow:
                 else:
                     self.start(value, label)
             elif kind == "result":
-                if not error and self.result_mode == 0 and value:
-                    formula = _single_formula(value.strip())
-                    if formula is not None:
-                        value, self.result_mode = formula, 1
-                self.panel.set_result_mode(self.result_mode)
+                if not error and self.result_mode == 0 and value and single_formula(value) is not None:
+                    self.result_mode = 1
+                self._refresh_format_selector(value or "")
                 self.panel.set_result(value or "", reset_undo=True)
                 self.panel.set_status(f"识别失败：{error}" if error else f"识别完成 · {detail:.2f} 秒，请核对后使用。")
                 self.set_busy(False)
                 if not error and self.copy(automatic=True):
-                    self.panel.set_status(f"识别完成 · {detail:.2f} 秒 · 已自动复制。")
+                    label = FORMAT_LABELS[self.panel.get_format()] if self.result_mode else "Markdown"
+                    self.panel.set_status(f"识别完成 · {detail:.2f} 秒 · 已自动复制 {label}。")
                 if not self.busy:
                     self.show()
             elif kind == "progress":
@@ -276,7 +279,7 @@ class NativeOCRWindow:
             self.show()
             return
         self.result_mode = self.panel.get_mode()
-        self.panel.set_result_mode(self.result_mode)
+        self.copied_change_count = None
         self.panel.set_image(png.getvalue())
         self.panel.set_result("", reset_undo=True)
         self.panel.set_status(f"正在识别 {label}…")
@@ -295,14 +298,33 @@ class NativeOCRWindow:
 
         Thread(target=worker, daemon=True).start()
 
-    def format_result(self):
+    def change_format(self, index):
+        self.panel.set_format(index)
+        if self.busy or self.shortcuts_active:
+            return
+        current = self.panel.get_result()
+        if not current.strip():
+            self.panel.set_status(f"单个公式将复制为 {FORMAT_LABELS[index]}。")
+            return
+        if self.result_mode != 1:
+            self.panel.set_status(f"单个公式将使用 {FORMAT_LABELS[index]}，当前结果保留 Markdown。")
+            return
+        text = self._format_editor()
+        if not text or text == current:
+            return
+        if self.statusbar.get_copy_mode() == 1:
+            self.panel.set_status("格式已更新，点击「复制到 PPT」可重新复制。")
+        elif self.copied_change_count is not None and self.copied_change_count == clipboard_change_count():
+            if self._copy_plain(text):
+                self.panel.set_status(f"已按 {FORMAT_LABELS[index]} 格式重新复制。")
+        else:
+            self.panel.set_status("格式已更新，剪贴板未修改。点击「复制结果」可复制。")
+
+    def _format_editor(self):
         current = self.panel.get_result()
         text = current.strip()
         if self.result_mode == 1:
-            formula = _single_formula(text)
-            text = normalize_latex(text if formula is None else formula)
-            delimiter = ("", "$", "$$")[self.panel.get_format()]
-            text = f"{delimiter}{text}{delimiter}" if text else ""
+            text = format_result(text, DELIMITERS[self.panel.get_format()])
         if text != current:
             self.panel.set_result(text)
         return text
@@ -310,10 +332,11 @@ class NativeOCRWindow:
     def copy(self, automatic=False):
         if self.busy or self.shortcuts_active:
             return False
-        text = self.format_result()
+        text = self._format_editor()
         if automatic:
             self.panel.reset_undo()
         if text and self.statusbar.get_copy_mode() == 1:
+            self.copied_change_count = None
             pure_latex = self.result_mode == 1
             self.set_busy(True)
             self.panel.set_status("正在准备 PPT 复制…")
@@ -328,17 +351,22 @@ class NativeOCRWindow:
 
             Thread(target=worker, daemon=True).start()
             return False
-        if text:
-            try:
-                self.root.clipboard_clear()
-                self.root.clipboard_append(text)
-            except Exception as error:
-                self.panel.set_status(f"复制失败：{error}")
-                return False
+        if text and self._copy_plain(text):
             if not automatic:
                 self.panel.set_status("结果已复制。")
             return True
         return False
+
+    def _copy_plain(self, text):
+        self.copied_change_count = None
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(text)
+        except Exception as error:
+            self.panel.set_status(f"复制失败：{error}")
+            return False
+        self.copied_change_count = clipboard_change_count()
+        return True
 
     def toggle_login(self):
         if self.login_busy:

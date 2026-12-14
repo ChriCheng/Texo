@@ -1,4 +1,4 @@
-from PIL import ImageDraw
+from PIL import ImageDraw, ImageOps
 
 from texo.chinese import recognize_text
 from texo.detection import detect_formulas
@@ -15,6 +15,34 @@ def nearest_text_row(rows, box):
         key=lambda row: abs(row[0]["box"][1] + row[0]["box"][3] - box[1] - box[3]),
         default=None,
     )
+
+
+def _covers_content(image, box):
+    if box == [0, 0, *image.size]:
+        return True
+    # Skip Vision only if every non-white pixel lies inside the detected region.
+    ink = ImageOps.invert(image.convert("L")).getbbox()
+    return (ink is not None and box[0] <= ink[0] and box[1] <= ink[1]
+            and box[2] >= ink[2] and box[3] >= ink[3])
+
+
+def _retry_tight_formula(image, recognize_formula):
+    """Recover a small formula surrounded by whitespace only after both OCR passes miss."""
+    ink = ImageOps.invert(ImageOps.autocontrast(image.convert("L")))
+    box = ink.point(lambda pixel: 255 if pixel > 32 else 0).getbbox()
+    if not box or box == (0, 0, *image.size):
+        return ""
+    crop = image.crop(box)
+    low, high = crop.convert("L").getextrema()
+    if min(crop.size) < 3 or low == high:
+        return ""
+    detections = detect_formulas(crop)
+    if len(detections) != 1 or detections[0]["score"] < 0.8:
+        return ""
+    x1, y1, x2, y2 = detections[0]["box"]
+    if (x2 - x1) * (y2 - y1) < 0.9 * crop.width * crop.height:
+        return ""
+    return "$$" + recognize_formula(image).strip() + "$$"
 
 
 def recognize_mixed(image, recognize_formula, progress=None):
@@ -37,7 +65,9 @@ def recognize_mixed(image, recognize_formula, progress=None):
     rows = []
     if progress:
         progress((len(formulas) + 1) / (len(formulas) + 2), "正在识别文字…")
-    for line in sorted(recognize_text(masked), key=lambda line: line["box"][1]):
+    covered = len(formulas) == 1 and _covers_content(image, formulas[0]["box"])
+    lines = [] if covered else recognize_text(masked)
+    for line in sorted(lines, key=lambda line: line["box"][1]):
         part = {**line, "type": "text"}
         row = nearest_text_row(rows, part["box"])
         if row is None:
@@ -82,6 +112,10 @@ def recognize_mixed(image, recognize_formula, progress=None):
         text = " ".join(p["text"].strip() for p in sorted(fragments, key=lambda p: p["box"][0]))
         output.append(f"\n{text}\n" if row[0]["type"] == "isolated" else text)
     result = "\n".join(output).strip()
+    if not result and not formulas and not lines:
+        if progress:
+            progress(None, "正在检查留白内的公式…")
+        result = _retry_tight_formula(image, recognize_formula)
     if not result:
         raise ValueError("未识别出文字或公式，请检查图片并重新裁剪。")
     if progress:

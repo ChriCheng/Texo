@@ -4,11 +4,13 @@
 #import "../scripts/macos/popover.m"
 
 void *TexoStatusItemButton(void) { return NULL; }
-int TexoGetCopyFormat(void) { return 2; }
-void TexoSetCopyFormat(int format) { }
+static int savedFormat = 2, savedMode = 1, lastAction = -1;
+static void receiveAction(int action) { lastAction = action; }
+int TexoGetCopyFormat(void) { return savedFormat; }
+void TexoSetCopyFormat(int format) { savedFormat = format; }
 int TexoGetCopyMode(void) { return 0; }
-int TexoGetRecognitionMode(void) { return 1; }
-void TexoSetRecognitionMode(int mode) { }
+int TexoGetRecognitionMode(void) { return savedMode; }
+void TexoSetRecognitionMode(int mode) { savedMode = mode; }
 
 @interface ClipboardSpyView : TexoResultView
 @property int copies;
@@ -45,6 +47,23 @@ int main(void) {
                                                     styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
         window.releasedWhenClosed = NO;
         window.contentView = popoverController.view;
+        popoverController.callback = receiveAction;
+        NSPopUpButton *mode = popoverController.mode, *format = popoverController.format;
+        [mode selectItemAtIndex:0];
+        [mode sendAction:mode.action to:mode.target];
+        check(lastAction == 8 && savedMode == 0 && TexoPopoverGetMode() == 0, "mode selection is saved before callback");
+        for (int index = 0; index < 3; ++index) {
+            [format selectItemAtIndex:index];
+            [format sendAction:format.action to:format.target];
+            check(lastAction == 10 + index && TexoPopoverGetFormat() == index, "format callback matches preselected output");
+        }
+        TexoPopoverSetResultMode(0);
+        check(!format.enabled, "mixed text disables reformatting");
+        TexoPopoverSetMode(1);
+        TexoPopoverSetResultMode(1);
+        TexoPopoverSetFormat(1);
+        check(format.enabled && format.indexOfSelectedItem == 1 && savedMode == 1 && savedFormat == 1,
+              "menu selection enables the next formula format and updates the popover");
         TexoResultView *view = popoverController.result;
         [window makeFirstResponder:view];
         TexoPopoverSetResult("abc");

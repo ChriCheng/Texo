@@ -43,6 +43,9 @@ class DesktopTests(unittest.TestCase):
             window.output.insert("end", "\n")
             for label, delimiter in (("LaTeX", ""), ("$LaTeX$", "$"), ("$$LaTeX$$", "$$")):
                 window.copy_format.set(label)
+                window.copy_format_menu.event_generate("<<ComboboxSelected>>")
+                root.update()
+                self.assertEqual(window.output.get("1.0", "end-1c"), f"{delimiter}{latex}{delimiter}")
                 window.copy_button.invoke()
                 self.assertEqual(root.clipboard_get(), f"{delimiter}{latex}{delimiter}")
             with Image.open(ROOT / "tests/fixtures/simple.png") as fixture:
@@ -54,7 +57,7 @@ class DesktopTests(unittest.TestCase):
                         if time.monotonic() > deadline:
                             self.fail("clipboard OCR did not finish")
                         time.sleep(0.01)
-            self.assertEqual(window.output.get("1.0", "end-1c"), latex)
+            self.assertEqual(window.output.get("1.0", "end-1c"), f"$${latex}$$")
             from subprocess import CompletedProcess
 
             with patch("texo.macos.screen_capture_allowed", return_value=True), patch("subprocess.run", return_value=CompletedProcess([], 1, b"", b"")):
@@ -67,7 +70,7 @@ class DesktopTests(unittest.TestCase):
                     time.sleep(0.01)
             self.assertTrue(root.winfo_viewable())
             self.assertIn("已取消截图", window.status.get())
-            self.assertEqual(window.output.get("1.0", "end-1c"), latex)
+            self.assertEqual(window.output.get("1.0", "end-1c"), f"$${latex}$$")
             choose_and_wait(ROOT / "tests/fixtures/does-not-exist.png")
             self.assertIn("无法打开图片", window.status.get())
             self.assertEqual(window.copy_button.cget("state"), "disabled")
@@ -89,12 +92,22 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(root.clipboard_get(), markdown)
             # Changing the next input's mode must not rewrap the previous mixed result.
             window.mode.set("公式")
+            window.mode_menu.event_generate("<<ComboboxSelected>>")
+            root.update()
+            self.assertEqual(str(window.copy_format_menu.cget("state")), "readonly")
             window.copy_button.invoke()
             self.assertEqual(root.clipboard_get(), markdown)
             choose_and_wait(ROOT / "tests/fixtures/simple.png")
             self.assertEqual(str(window.copy_format_menu.cget("state")), "readonly")
             window.copy_button.invoke()
             self.assertEqual(root.clipboard_get(), f"$${latex}$$")
+            window.mode.set("中文与公式")
+            window.copy_format.set("$LaTeX$")
+            choose_and_wait(ROOT / "tests/fixtures/simple.png")
+            self.assertEqual(window.output.get("1.0", "end-1c"), "$" + latex + "$")
+            self.assertEqual(str(window.copy_format_menu.cget("state")), "readonly")
+            window.copy_button.invoke()
+            self.assertEqual(root.clipboard_get(), "$" + latex + "$")
             root.withdraw()
             root.tk.call("::tk::mac::ReopenApplication")
             root.update()

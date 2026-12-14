@@ -4,12 +4,46 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 from main import ROOT, recognize
 
 
 class MixedLayoutTests(unittest.TestCase):
+    def test_whole_image_formula_does_not_depend_on_vision(self):
+        from texo.mixed import recognize_mixed
+
+        image = Image.new("RGB", (40, 20), "white")
+        image.putpixel((10, 10), (0, 0, 0))
+        for box in ([0, 0, 40, 20], [4, 2, 36, 18]):
+            with self.subTest(box=box), patch("texo.mixed.detect_formulas", return_value=[dict(type="isolated", box=box)]), \
+                    patch("texo.mixed.recognize_text", side_effect=RuntimeError("Vision unavailable")) as vision:
+                self.assertEqual(recognize_mixed(image, lambda crop: "x"), "$$x$$")
+                vision.assert_not_called()
+
+    def test_existing_prose_prevents_an_empty_detection_retry(self):
+        from texo.mixed import recognize_mixed
+
+        image = Image.new("RGB", (32, 32), "white")
+        image.paste("black", (7, 7, 18, 21))
+        text = [dict(text="说明", box=[7, 7, 18, 21])]
+        with patch("texo.mixed.detect_formulas", return_value=[]) as detect, \
+                patch("texo.mixed.recognize_text", return_value=text):
+            self.assertEqual(recognize_mixed(image, self.fail), "说明")
+            detect.assert_called_once()
+
+    def test_weak_or_partial_retry_never_invents_math(self):
+        from texo.mixed import recognize_mixed
+
+        image = Image.new("RGB", (32, 32), "white")
+        image.paste("black", (4, 10, 26, 13))
+        image.paste("black", (4, 18, 26, 21))
+        for candidate in (dict(box=[0, 0, 22, 11], score=0.4), dict(box=[0, 0, 10, 11], score=0.99)):
+            with self.subTest(candidate=candidate), patch("texo.mixed.detect_formulas", side_effect=[[], [candidate]]), \
+                    patch("texo.mixed.recognize_text", return_value=[]):
+                with self.assertRaisesRegex(ValueError, "未识别出"):
+                    recognize_mixed(image, self.fail)
+
     def test_progress_tracks_regions_and_does_not_complete_on_failure(self):
         from texo.mixed import recognize_mixed
 
@@ -77,6 +111,20 @@ class MixedLayoutTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("TEXO_TEST_GUI") == "1" and (ROOT / "model/model.safetensors").is_file(), "requires local models and native macOS OCR")
 class MixedRecognitionTests(unittest.TestCase):
+    def test_tiny_nested_and_dark_crops_return_one_formula(self):
+        directory = ROOT / "data/dataset/simple/images"
+        with Image.open(ROOT / "tests/fixtures/simple.png") as image:
+            dark = ImageOps.invert(image.convert("RGB"))
+        for source, expected in (
+            (directory / "0000009.png", r"\vec{e}"),
+            (directory / "0000057.png", r"v_{\mathrm{out}}"),
+            (directory / "0000025.png", r"X\sim{\mathcal{B}}e(\alpha,\beta)"),
+            (dark, "x^{2}+y^{2}=z^{2}"),
+        ):
+            with self.subTest(expected=expected):
+                result = recognize(source, mode="mixed")
+                self.assertEqual("".join(result.split()), "$$" + expected + "$$")
+
     def test_real_chinese_inline_and_display_math_in_reading_order(self):
         result = recognize(ROOT / "tests/fixtures/mixed.png", mode="mixed")
         compact = "".join(result.split())

@@ -10,11 +10,7 @@ import time
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "src"))
 
-from texo.latex import normalize_latex
-
-
-def format_result(latex, delimiter=""):
-    return f"{delimiter}{latex.strip()}{delimiter}"
+from texo.latex import DELIMITERS, FORMAT_LABELS, format_result, normalize_latex, single_formula
 
 
 @lru_cache(maxsize=1)
@@ -34,19 +30,36 @@ def load_model(model_dir):
 
 
 def open_image(source):
-    from PIL import Image, ImageOps
+    from PIL import Image, ImageOps, ImageStat
 
     with (source.copy() if isinstance(source, Image.Image) else Image.open(source)) as opened:
         image = ImageOps.exif_transpose(opened).convert("RGBA")
-        background = Image.new("RGBA", image.size, "white")
+        alpha = image.getchannel("A")
+        low, high = alpha.getextrema()
+        if low == 255:
+            return image.convert("RGB")
+        # White equations exported as transparent PNGs disappear on white.
+        light_ink = high > 0 and ImageStat.Stat(image.convert("L"), mask=alpha).extrema[0][0] > 180
+        background = Image.new("RGBA", image.size, "black" if light_ink else "white")
         return Image.alpha_composite(background, image).convert("RGB")
 
 
 def recognize(image_path, model_dir=ROOT / "model", mode="formula", progress=None):
+    from PIL import ImageOps, ImageStat
+
     image = open_image(image_path)
-    low, high = image.convert("L").getextrema()
+    gray = image.convert("L")
+    low, high = gray.getextrema()
     if low == high:
         raise ValueError("图片为空白，请选择包含文字或公式的图片。")
+    # Both the detector and the formula model expect dark ink on a light page.
+    # Change only the OCR copy, leaving the captured preview untouched.
+    if ImageStat.Stat(gray).median[0] < (low + high) / 2:
+        image = ImageOps.invert(image)
+        high = 255 - low
+    if high < 192:
+        # Dim paper can still have dark ink. Lift it without reversing polarity.
+        image = ImageOps.autocontrast(image.convert("L")).convert("RGB")
     if mode == "mixed":
         from texo.mixed import recognize_mixed
 
@@ -106,10 +119,12 @@ class OCRWindow:
         self.mode = tk.StringVar(value="中文与公式" if mode == "mixed" else "公式")
         self.mode_menu = ttk.Combobox(options, textvariable=self.mode, values=("中文与公式", "公式"), state="readonly", width=12)
         self.mode_menu.pack(side="left", padx=8)
+        self.mode_menu.bind("<<ComboboxSelected>>", self.mode_changed)
         tk.Label(options, text="公式复制格式").pack(side="left")
         self.copy_format = tk.StringVar(value="LaTeX")
-        self.copy_format_menu = ttk.Combobox(options, textvariable=self.copy_format, values=("LaTeX", "$LaTeX$", "$$LaTeX$$"), state="disabled" if mode == "mixed" else "readonly", width=12)
+        self.copy_format_menu = ttk.Combobox(options, textvariable=self.copy_format, values=FORMAT_LABELS, state="readonly", width=12)
         self.copy_format_menu.pack(side="left", padx=8)
+        self.copy_format_menu.bind("<<ComboboxSelected>>", self.format_changed)
         tk.Label(options, text="混排结果直接复制为 Markdown").pack(side="left")
         self.status = tk.StringVar(value="选择图片、识别剪贴板，或按全局 ⌘L 截图；首次识别需要加载模型。")
         tk.Label(root, textvariable=self.status, anchor="w", wraplength=740).pack(fill="x", padx=16)
@@ -154,11 +169,28 @@ class OCRWindow:
     def set_busy(self, busy):
         self.busy = busy
         self.mode_menu.config(state="disabled" if busy else "readonly")
-        self.copy_format_menu.config(state="disabled" if busy or self.result_mode == "mixed" else "readonly")
         for button in (self.select_button, self.clipboard_button, self.capture_button):
             button.config(state="disabled" if busy else "normal")
         has_result = bool(self.output.get("1.0", "end-1c").strip())
+        mixed = has_result and self.result_mode == "mixed" and self.mode.get() == "中文与公式"
+        self.copy_format_menu.config(state="disabled" if busy or mixed else "readonly")
         self.copy_button.config(state="normal" if has_result and not busy else "disabled")
+
+    def mode_changed(self, event):
+        if not self.busy:
+            self.set_busy(False)
+            self.status.set(f"下次识别使用「{self.mode.get()}」模式。")
+
+    def format_changed(self, event):
+        if self.busy:
+            return
+        if self.result_mode == "formula":
+            current = self.output.get("1.0", "end-1c")
+            text = format_result(current, DELIMITERS[self.copy_format_menu.current()])
+            if current != text:
+                self.output.replace("1.0", "end-1c", text)
+                self.set_busy(False)
+        self.status.set(f"单个公式将复制为 {self.copy_format.get()}。")
 
     def clipboard(self):
         from texo.macos import read_clipboard_image
@@ -256,21 +288,24 @@ class OCRWindow:
         if error:
             self.status.set(f"识别失败：{error}")
         else:
+            if self.result_mode == "mixed" and single_formula(latex) is not None:
+                self.result_mode = "formula"
+                self.result_title.set("LaTeX")
+            if self.result_mode == "formula":
+                latex = format_result(latex, DELIMITERS[self.copy_format_menu.current()])
             self.output.insert("1.0", latex)
             self.status.set(f"识别完成，用时 {elapsed:.2f} 秒。请核对结果后使用。")
         self.set_busy(False)
 
     def copy(self):
         text = self.output.get("1.0", "end-1c").strip()
-        delimiter = ""
         if self.result_mode == "formula":
-            text = normalize_latex(text)
-            delimiter = {"LaTeX": "", "$LaTeX$": "$", "$$LaTeX$$": "$$"}[self.copy_format.get()]
+            text = format_result(text, DELIMITERS[self.copy_format_menu.current()])
         if not text:
             self.status.set("结果为空，请先识别图片。")
             return
         self.root.clipboard_clear()
-        self.root.clipboard_append(format_result(text, delimiter))
+        self.root.clipboard_append(text)
         self.status.set("结果已复制。")
 
 

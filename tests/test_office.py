@@ -1,7 +1,6 @@
 from html.parser import HTMLParser
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import unittest
@@ -9,7 +8,13 @@ from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from texo.office import make_office_payload
+from texo.office import _pandoc, make_office_payload
+
+
+try:
+    PANDOC = _pandoc()
+except RuntimeError:
+    PANDOC = None
 
 
 def math_nodes(payload):
@@ -30,7 +35,22 @@ class TextContent(HTMLParser):
 
 
 class OfficePayloadTests(unittest.TestCase):
-    @unittest.skipUnless(shutil.which("pandoc"), "requires the local Pandoc converter")
+    @unittest.skipUnless(PANDOC, "requires the local Pandoc converter")
+    def test_pure_mathml_respects_inline_and_display_selection(self):
+        for source, display in (("$x$", "inline"), (r"\(x\)", "inline"), ("$$x$$", "block"), (r"\[x\]", "block")):
+            with self.subTest(source=source):
+                payload = make_office_payload(source, pure_latex=True)
+                self.assertEqual(math_nodes(payload)[0].attrib["display"], display)
+                self.assertEqual(payload["plain"], source)
+
+    def test_finder_launch_can_use_project_local_pandoc(self):
+        expected = Path(__file__).resolve().parents[1] / ".local/bin/pandoc"
+        with patch("texo.office.shutil.which", return_value=None), \
+                patch("texo.office.Path.is_file", autospec=True, side_effect=lambda path: path == expected), \
+                patch("texo.office.os.access", return_value=True):
+            self.assertEqual(_pandoc(), str(expected))
+
+    @unittest.skipUnless(PANDOC, "requires the local Pandoc converter")
     def test_mixed_chinese_math_and_lines_are_rich_content_in_order(self):
         source = "若满足 $x^2+\\frac{1}{2}=y$，则继续。\n第二行。\n\n$$\\theta_{i+1} \\leftarrow \\theta_i-\\eta$$\n末行。\n"
         payload = make_office_payload(source)
@@ -43,7 +63,7 @@ class OfficePayloadTests(unittest.TestCase):
         for first, second in (("若满足", "<math"), ("</math>", "，则继续。"), ("第二行。", "display=\"block\""), ("display=\"block\"", "末行。")):
             self.assertLess(payload["html"].index(first), payload["html"].index(second))
 
-    @unittest.skipUnless(shutil.which("pandoc"), "requires the local Pandoc converter")
+    @unittest.skipUnless(PANDOC, "requires the local Pandoc converter")
     def test_all_four_math_delimiters_and_pure_latex_are_converted(self):
         for source in (r"$x^2$", r"$$x^2$$", r"\(x^2\)", r"\[x^2\]"):
             with self.subTest(source=source):
@@ -55,7 +75,7 @@ class OfficePayloadTests(unittest.TestCase):
         self.assertEqual(pure["plain"], r"\frac{a}{b}")
         self.assertIn("<mfrac>", pure["html"])
 
-    @unittest.skipUnless(shutil.which("pandoc"), "requires the local Pandoc converter")
+    @unittest.skipUnless(PANDOC, "requires the local Pandoc converter")
     def test_pure_formula_accepts_current_copy_wrappers_without_double_wrapping(self):
         formula = r"\frac{a}{b}+\text{cost \$5}"
         for source in (formula, f"${formula}$", f"$${formula}$$", rf"\({formula}\)", rf"\[{formula}\]"):
@@ -65,7 +85,7 @@ class OfficePayloadTests(unittest.TestCase):
                 self.assertEqual(len(math.findall(".//{http://www.w3.org/1998/Math/MathML}mfrac")), 1)
                 self.assertEqual(math.find(".//{http://www.w3.org/1998/Math/MathML}annotation").text.strip(), formula)
 
-    @unittest.skipUnless(shutil.which("pandoc"), "requires the local Pandoc converter")
+    @unittest.skipUnless(PANDOC, "requires the local Pandoc converter")
     def test_raw_html_and_remote_resources_are_not_executable_or_fetchable(self):
         source = '<script>alert(1)</script>\n![远程图](https://example.com/a.png)\n[链接](https://example.com/) $x$'
         payload = make_office_payload(source)
@@ -76,12 +96,12 @@ class OfficePayloadTests(unittest.TestCase):
         self.assertIn("<script>alert(1)</script>", "".join(parser.text))
         self.assertIn("远程图", "".join(parser.text))
 
-    @unittest.skipUnless(shutil.which("pandoc"), "requires the local Pandoc converter")
+    @unittest.skipUnless(PANDOC, "requires the local Pandoc converter")
     def test_unsupported_formula_fails_instead_of_copying_unrendered_source(self):
         with self.assertRaisesRegex(RuntimeError, "公式|转换"):
             make_office_payload(r"前文 $\thiscommanddoesnotexist{x}$ 后文")
 
-    @unittest.skipUnless(shutil.which("pandoc"), "requires the local Pandoc converter")
+    @unittest.skipUnless(PANDOC, "requires the local Pandoc converter")
     def test_unconverted_math_fails_but_prose_and_currency_remain_valid(self):
         for source in (r"若满足 $ x^2+\frac{1}{2} $ 则继续。", r"若满足 $x^2+\frac{1}{2} 则继续。", "目标 $x_i=1"):
             with self.subTest(source=source):
@@ -97,7 +117,8 @@ class OfficePayloadTests(unittest.TestCase):
     def test_blank_input_and_converter_failure_report_errors_before_returning_payload(self):
         with self.assertRaisesRegex(ValueError, "为空"):
             make_office_payload(" \n")
-        with patch("texo.office.subprocess.run", side_effect=subprocess.TimeoutExpired("pandoc", 20)):
+        with patch("texo.office._pandoc", return_value="pandoc"), \
+                patch("texo.office.subprocess.run", side_effect=subprocess.TimeoutExpired("pandoc", 20)):
             with self.assertRaisesRegex(RuntimeError, "超时"):
                 make_office_payload("中文 $x$")
 

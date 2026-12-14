@@ -57,6 +57,19 @@ def _pandoc():
     raise RuntimeError("PPT 复制需要本机 Pandoc，未找到可执行文件。请先安装 Pandoc 后重试；剪贴板未修改。")
 
 
+def _payload(plain, body):
+    html = '<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>' + body + "</body></html>"
+    return {"html": html, "plain": plain}
+
+
+def make_text_payload(text):
+    """Preserve literal text for Office without parsing math, HTML or Markdown."""
+    if not text.strip():
+        raise ValueError("结果为空，请先识别图片。")
+    body = escape(text).replace("\r\n", "\n").replace("\r", "\n").replace("\n", "<br>")
+    return _payload(text, body)
+
+
 def make_office_payload(text, pure_latex=False):
     """Return HTML with native MathML and the unchanged plain-text alternative.
 
@@ -98,5 +111,4 @@ def make_office_payload(text, pure_latex=False):
             raise RuntimeError("PPT 公式转换未生成有效 MathML，剪贴板未修改。")
     if pure_latex and len(formulas) != 1:
         raise RuntimeError("PPT 公式转换未生成单个公式，剪贴板未修改。")
-    html = '<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>' + body + "</body></html>"
-    return {"html": html, "plain": plain}
+    return _payload(plain, body)

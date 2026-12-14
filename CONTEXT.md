@@ -1,14 +1,15 @@
 # Texo OCR
 
-Texo converts formula images into editable LaTeX, or single-column Chinese text
-and formula screenshots into Markdown on macOS.
+Texo converts images into editable LaTeX, Markdown with formulas or plain text
+on macOS.
 
 ## Language
 
 **Recognition result**: The formula source decoded from an image, with equivalent command aliases made compatible with the user's math renderer. It does not reconstruct content outside the image.
 
 **Copy format**: The recognition result copied as plain LaTeX, inline math enclosed in single dollar signs, or display math enclosed in double dollar signs. The native app defaults to display math and remembers the selection. No format includes a trailing newline.
-The format can be selected before the first input in either recognition mode.
+The format can be selected before the first input in formula and mixed modes.
+Text mode disables formatting and remembers the previous setting.
 When reformatting a single formula, the native app refreshes its last ordinary
 copy only if the system clipboard change count is still the same. The user can
 always explicitly copy the edited result.
@@ -18,7 +19,7 @@ always explicitly copy the edited result.
 
 **PPT copy**: Preserves prose and converts formula source in the result into
 rich content for PowerPoint's editable equations. Ordinary copy keeps the
-selected LaTeX or Markdown text.
+selected LaTeX or Markdown text. Plain text stays literal in either copy mode.
 
 **Result editing**: Standard text selection, copy, cut, paste, undo and redo
 within the focused result editor, including undo of manual edits and format
@@ -32,7 +33,9 @@ treats it as a formula result and uses the selected pure-formula copy format.
 
 **Recognition mode**: Formula mode sends one formula to Texo. Mixed mode detects
 formula regions with Pix2Text MFD, recognizes those crops with Texo, and reads
-the remaining text with macOS Vision. Images remain local.
+the remaining text with macOS Vision. Plain text mode sends the whole image
+to Vision and joins fragments into lines without running the math models.
+Images remain local.
 
 **Clipboard image**: Image data currently on the macOS clipboard, rather than a path copied as text.
 
@@ -71,7 +74,8 @@ icon's menu controls startup and quitting.
 **Local application**: A native Texo.app that runs the existing Python environment
 in the same process. LaunchServices opens one instance and macOS attributes its
 window and screenshot permissions to Texo. It requires the current checkout,
-virtual environment, models and base Python paths to stay available.
+virtual environment and base Python paths to stay available. Formula and mixed
+modes also require local models.
 The native app stays in the menu bar without a Dock icon; quitting
 releases its shortcuts. The terminal-launched Tk window remains a fallback.
 

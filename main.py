@@ -11,18 +11,19 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "src"))
 
 from texo.latex import DELIMITERS, FORMAT_LABELS, format_result, normalize_latex, single_formula
+from texo.modes import MODE_KEYS, MODE_LABELS, RESULT_TITLES, format_enabled
 
 
 @lru_cache(maxsize=1)
 def load_model(model_dir):
+    if not (model_dir / "model.safetensors").is_file():
+        raise FileNotFoundError("模型未下载。请先运行 python scripts/python/hf_hub.py pull")
     os.environ["NO_ALBUMENTATIONS_UPDATE"] = "1"
     import torch
     from transformers import AutoTokenizer, VisionEncoderDecoderModel
     import texo.utils.config  # Register Texo's custom encoder before loading weights.
     from texo.data.processor import EvalMERImageProcessor
 
-    if not (model_dir / "model.safetensors").is_file():
-        raise FileNotFoundError("模型未下载。请先运行 python scripts/python/hf_hub.py pull")
     torch.set_num_threads(min(4, torch.get_num_threads()))
     model = VisionEncoderDecoderModel.from_pretrained(model_dir, local_files_only=True).eval()
     tokenizer = AutoTokenizer.from_pretrained(model_dir, local_files_only=True)
@@ -60,17 +61,21 @@ def recognize(image_path, model_dir=ROOT / "model", mode="formula", progress=Non
     if high < 192:
         # Dim paper can still have dark ink. Lift it without reversing polarity.
         image = ImageOps.autocontrast(image.convert("L")).convert("RGB")
+    if mode == "text":
+        from texo.chinese import recognize_plain_text
+
+        return recognize_plain_text(image, progress=progress)
     if mode == "mixed":
         from texo.mixed import recognize_mixed
 
         return recognize_mixed(image, lambda crop: recognize(crop, model_dir), progress=progress)
     if mode != "formula":
         raise ValueError(f"未知识别模式：{mode}")
-    import torch
-
     if progress:
         progress(0, "正在准备公式模型…")
     model, tokenizer, processor = load_model(Path(model_dir).resolve())
+    import torch
+
     if progress:
         progress(1 / 3, "正在识别公式…")
     with torch.inference_mode():
@@ -100,7 +105,7 @@ class OCRWindow:
         self.busy = False
         self.result_mode = mode
         root.tk.call("tk", "appname", "Texo")
-        root.title("Texo — 中文与公式识别")
+        root.title("Texo — 文字与公式识别")
         root.geometry("900x560")
         root.minsize(850, 400)
         toolbar = tk.Frame(root)
@@ -116,8 +121,8 @@ class OCRWindow:
         options = tk.Frame(root)
         options.pack(fill="x", padx=16, pady=(0, 8))
         tk.Label(options, text="识别模式").pack(side="left")
-        self.mode = tk.StringVar(value="中文与公式" if mode == "mixed" else "公式")
-        self.mode_menu = ttk.Combobox(options, textvariable=self.mode, values=("中文与公式", "公式"), state="readonly", width=12)
+        self.mode = tk.StringVar(value=MODE_LABELS[MODE_KEYS.index(mode)])
+        self.mode_menu = ttk.Combobox(options, textvariable=self.mode, values=MODE_LABELS, state="readonly", width=12)
         self.mode_menu.pack(side="left", padx=8)
         self.mode_menu.bind("<<ComboboxSelected>>", self.mode_changed)
         tk.Label(options, text="公式复制格式").pack(side="left")
@@ -125,15 +130,16 @@ class OCRWindow:
         self.copy_format_menu = ttk.Combobox(options, textvariable=self.copy_format, values=FORMAT_LABELS, state="readonly", width=12)
         self.copy_format_menu.pack(side="left", padx=8)
         self.copy_format_menu.bind("<<ComboboxSelected>>", self.format_changed)
-        tk.Label(options, text="混排结果直接复制为 Markdown").pack(side="left")
-        self.status = tk.StringVar(value="选择图片、识别剪贴板，或按全局 ⌘L 截图；首次识别需要加载模型。")
+        tk.Label(options, text="公式格式仅用于单个公式").pack(side="left")
+        self.status = tk.StringVar(value="选择图片、识别剪贴板，或按全局 ⌘L 截图。")
         tk.Label(root, textvariable=self.status, anchor="w", wraplength=740).pack(fill="x", padx=16)
         self.preview = tk.Label(root)
         self.preview.pack(padx=16, pady=12)
-        self.result_title = tk.StringVar(value="Markdown（中文与公式）" if mode == "mixed" else "LaTeX")
+        self.result_title = tk.StringVar(value=RESULT_TITLES[mode])
         tk.Label(root, textvariable=self.result_title, anchor="w").pack(fill="x", padx=16)
         self.output = ScrolledText(root, wrap="word", font=("Menlo", 14), height=8)
         self.output.pack(fill="both", expand=True, padx=16, pady=(4, 16))
+        self.set_busy(False)
         from texo.macos import GlobalHotkey
 
         self.hotkey = None
@@ -172,8 +178,8 @@ class OCRWindow:
         for button in (self.select_button, self.clipboard_button, self.capture_button):
             button.config(state="disabled" if busy else "normal")
         has_result = bool(self.output.get("1.0", "end-1c").strip())
-        mixed = has_result and self.result_mode == "mixed" and self.mode.get() == "中文与公式"
-        self.copy_format_menu.config(state="disabled" if busy or mixed else "readonly")
+        enabled = format_enabled(MODE_KEYS[self.mode_menu.current()], self.result_mode, has_result)
+        self.copy_format_menu.config(state="readonly" if enabled and not busy else "disabled")
         self.copy_button.config(state="normal" if has_result and not busy else "disabled")
 
     def mode_changed(self, event):
@@ -250,8 +256,8 @@ class OCRWindow:
 
         if self.busy:
             return
-        self.result_mode = "mixed" if self.mode.get() == "中文与公式" else "formula"
-        self.result_title.set("Markdown（中文与公式）" if self.result_mode == "mixed" else "LaTeX")
+        self.result_mode = MODE_KEYS[self.mode_menu.current()]
+        self.result_title.set(RESULT_TITLES[self.result_mode])
         self.set_busy(True)
         self.output.delete("1.0", "end")
         self.preview.config(image="")
@@ -298,10 +304,12 @@ class OCRWindow:
         self.set_busy(False)
 
     def copy(self):
-        text = self.output.get("1.0", "end-1c").strip()
+        text = self.output.get("1.0", "end-1c")
+        if self.result_mode != "text":
+            text = text.strip()
         if self.result_mode == "formula":
             text = format_result(text, DELIMITERS[self.copy_format_menu.current()])
-        if not text:
+        if not text.strip():
             self.status.set("结果为空，请先识别图片。")
             return
         self.root.clipboard_clear()
@@ -313,7 +321,7 @@ def main():
     parser = argparse.ArgumentParser(description="Texo: recognize text and formulas, or open the desktop window.")
     parser.add_argument("image", nargs="?", type=Path, help="image; omit to open the desktop window")
     parser.add_argument("--model", type=Path, default=ROOT / "model", help="local model directory")
-    parser.add_argument("--mode", choices=("formula", "mixed"), help="CLI defaults to formula; desktop defaults to mixed")
+    parser.add_argument("--mode", choices=MODE_KEYS, help="text uses macOS Vision only. CLI defaults to formula, desktop to mixed")
     parser.add_argument("--background", action="store_true", help="start in the menu bar without showing results")
     args = parser.parse_args()
     if args.image:

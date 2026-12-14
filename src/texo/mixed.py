@@ -1,20 +1,7 @@
 from PIL import ImageDraw, ImageOps
 
-from texo.chinese import recognize_text
+from texo.chinese import nearest_text_row, recognize_text, text_rows
 from texo.detection import detect_formulas
-
-
-def same_line(a, b):
-    overlap = min(a[3], b[3]) - max(a[1], b[1])
-    return overlap > 0.5 * min(a[3] - a[1], b[3] - b[1])
-
-
-def nearest_text_row(rows, box):
-    return min(
-        (row for row in rows if row[0]["type"] == "text" and same_line(box, row[0]["box"])),
-        key=lambda row: abs(row[0]["box"][1] + row[0]["box"][3] - box[1] - box[3]),
-        default=None,
-    )
 
 
 def _covers_content(image, box):
@@ -62,18 +49,11 @@ def recognize_mixed(image, recognize_formula, progress=None):
         parts.append({**formula, "text": f"{delimiter}{latex.strip()}{delimiter}"})
 
     # shortcut: Single-column reading order; use page layout detection for columns/tables.
-    rows = []
     if progress:
         progress((len(formulas) + 1) / (len(formulas) + 2), "正在识别文字…")
     covered = len(formulas) == 1 and _covers_content(image, formulas[0]["box"])
     lines = [] if covered else recognize_text(masked)
-    for line in sorted(lines, key=lambda line: line["box"][1]):
-        part = {**line, "type": "text"}
-        row = nearest_text_row(rows, part["box"])
-        if row is None:
-            rows.append([part])
-        else:
-            row.append(part)
+    rows = text_rows(lines)
     for part in parts:
         row = nearest_text_row(rows, part["box"]) if part["type"] == "embedding" else None
         if row is None:

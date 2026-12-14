@@ -74,7 +74,9 @@ The default **中文与公式** mode recognizes single-column Chinese/English pr
 and formulas together, producing Markdown suitable for Obsidian. Formula crops
 use the existing Texo model; prose uses macOS Vision and regions are detected
 with [Pix2Text MFD 1.5](https://huggingface.co/breezedeus/pix2text-mfd-1.5).
-Images stay on your Mac; no training or OCR service is required.
+For a screenshot of ordinary text, select **纯文字** in the menu or popover.
+It reads the entire image with macOS Vision and copies editable text line by
+line. Images stay on your Mac.
 
 Use Python 3.11 or 3.12 with Tk support. Check your interpreter first:
 `python3 -c 'import tkinter; print(tkinter.TkVersion)'`.
@@ -86,7 +88,7 @@ automatically on first use and is cached under `.local/bin`; a cold Swift module
 cache can make the first recognition take several minutes.
 
 ```sh
-git clone --branch main https://github.com/ChriCheng/Texo.git
+git clone --branch codex/formula-format https://github.com/ChriCheng/Texo.git
 cd Texo
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements-macos.txt
@@ -95,6 +97,18 @@ python3 -m venv .venv
 ```
 
 After setup, use the application below or double-click `launch_macos.command`.
+
+For text-only OCR you can skip the model download. The text path needs only
+Pillow, the macOS tools above and Tk for the desktop interface. With the
+checkout and virtual environment in place, try the included sample first.
+
+```sh
+.venv/bin/python -m pip install 'pillow>=11.1.0'
+.venv/bin/python main.py --mode text tests/fixtures/chinese.png
+```
+
+The other two modes require the full setup. If upgrading from a previous
+Texo.app, quit and rebuild the application to add the third menu item.
 
 For a local **Texo.app** that opens from Spotlight or Finder without a terminal:
 
@@ -194,12 +208,17 @@ Texo.app remembers the mode and pure-formula copy format after restarting:
 - **公式** recognizes one formula. Select **LaTeX**, **$LaTeX$**, or **$$LaTeX$$**
   in the format menu to copy plain source, inline math, or display math. The
   default pure-formula format in Texo.app is **$$LaTeX$$**.
+- **纯文字** reads simplified and traditional Chinese, English and numbers in
+  single-column images. It joins fragments on the same line and preserves line
+  breaks. The formula controls are disabled and the previous format is saved.
+  Symbols in the image are read as text, so math may be transcribed imperfectly.
+  Use **中文与公式** when you need LaTeX alongside prose.
 
 In Texo.app, file, clipboard and screenshot recognition stay hidden by default
 while OCR runs; the icon shows activity. Successful recognition displays the
 result and copies its format automatically. Use **Command-Shift-;** or the menu
 to inspect progress without waiting. Click **复制结果** again after checking or
-editing the result. Neither mode adds a trailing newline. Failure or cancellation
+editing the result. OCR adds no trailing newline. Failure or cancellation
 leaves the existing clipboard intact.
 Changing the mode affects the next recognition and preserves the current
 result's copy behavior. The terminal-launched window uses its **复制结果** button;
@@ -215,8 +234,11 @@ The two choices are mutually exclusive and survive restart. Both the result
 panel's single copy button and recognition's automatic copy follow this choice.
 The menu's **复制结果** action follows it too; Command-C in the editor still copies
 the selected text normally.
-Ordinary copy produces the selected LaTeX/Markdown text; PPT copy preserves
-Chinese prose and converts math into rich content with editable Office equations.
+Ordinary copy produces plain text, LaTeX or Markdown according to the result.
+In **纯文字**, PPT copy sends literal text and escaped HTML with line breaks.
+Dollar signs and Markdown remain literal, and this path runs without Pandoc.
+For mixed and formula results, PPT copy preserves Chinese prose and converts
+math into rich content with editable Office equations.
 The copy button changes to **复制到 PPT** in PPT mode. After editing or switching
 formats, click it to regenerate the rich content. Inline and display formulas
 use the corresponding MathML layout. The converter runs locally using Pandoc.
@@ -246,6 +268,7 @@ content is not reconstructed. You can also recognize a file directly:
 ```sh
 .venv/bin/python main.py path/to/formula.png
 .venv/bin/python main.py --mode mixed path/to/chinese-and-math.png
+.venv/bin/python main.py --mode text path/to/text.png
 .venv/bin/python -m unittest discover -s tests -v
 # Optional: include the desktop callback and clipboard test in a GUI session.
 # Quit any running Texo instance first to release its global shortcuts.
@@ -262,8 +285,8 @@ The OCR integration tests use locally rendered formula, Chinese and mixed
 fixtures under `tests/fixtures`. Native Chinese and desktop tests require
 `TEXO_TEST_GUI=1` in a normal macOS session. Review output before using it:
 complex formulas, unusual fonts and low-resolution images can be misrecognized.
-Mixed reading order currently supports single-column crops; multi-column pages,
-tables and handwriting have not been validated.
+Text and mixed modes assume single-column crops. For multi-column pages or
+tables, capture one column at a time. Handwriting has not been validated.
 
 ### Full training environment
 

@@ -38,6 +38,12 @@ extern NSString *TexoShortcutCharacter(int action);
         self.callback((int)sender.tag);
     }
 }
+- (BOOL)validateMenuItem:(NSMenuItem *)item {
+    if ([self.formatItems containsObject:item]) {
+        return [self.menu itemWithTag:22].state != NSControlStateValueOn;
+    }
+    return YES;
+}
 - (void)drawProgress {
     double progress = self.progress;
     NSImage *image = [NSImage imageWithSize:NSMakeSize(18, 18) flipped:NO drawingHandler:^BOOL(NSRect __unused rect) {
@@ -146,12 +152,12 @@ int TexoGetRecognitionMode(void) {
         return 0;
     }
     NSInteger value = [NSUserDefaults.standardUserDefaults integerForKey:@"TexoRecognitionMode"];
-    return value == 1 ? 1 : 0;
+    return value >= 0 && value <= 2 ? (int)value : 0;
 }
 
 __attribute__((visibility("default")))
 void TexoSetRecognitionMode(int mode) {
-    if (!NSThread.isMainThread || (mode != 0 && mode != 1)) {
+    if (!NSThread.isMainThread || mode < 0 || mode > 2) {
         return;
     }
     [NSUserDefaults.standardUserDefaults setInteger:mode forKey:@"TexoRecognitionMode"];
@@ -196,7 +202,8 @@ bool TexoInstallStatusItem(TexoStatusCallback callback) {
     [controller.menu addItem:modeTitle];
     controller.modeItems = @[
         [controller addItem:@"中文与公式" tag:20 to:controller.menu key:@"" modifiers:0],
-        [controller addItem:@"公式" tag:21 to:controller.menu key:@"" modifiers:0]
+        [controller addItem:@"公式" tag:21 to:controller.menu key:@"" modifiers:0],
+        [controller addItem:@"纯文字" tag:22 to:controller.menu key:@"" modifiers:0]
     ];
     [controller.menu addItem:NSMenuItem.separatorItem];
     NSMenuItem *copyModeTitle = [[NSMenuItem alloc] initWithTitle:@"复制方式" action:nil keyEquivalent:@""];

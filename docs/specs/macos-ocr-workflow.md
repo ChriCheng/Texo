@@ -12,7 +12,11 @@
   by the user. Preserve text/formula reading order in a single-column screenshot.
   Use Markdown with inline and display math delimiters for mixed output; do not
   wrap the entire Chinese result in math. Keep pure formula mode and its three
-  copy formats available. Both modes work for files, clipboard images and captures.
+  copy formats available.
+- Offer plain text OCR for single-column Chinese and English text using only
+  macOS Vision. Keep line breaks and copy literal text even when it resembles
+  a formula or Markdown. All three modes work for files, clipboard images and
+  captures. The next mode does not reinterpret the current result.
 - Package the working local OCR as Texo.app, install it in an Applications folder
   and verify it appears in Spotlight search. Open without a terminal window,
   preserve the existing recognition/clipboard/capture workflows, raise the
@@ -61,7 +65,9 @@
 
 Test the public normalization and copy-format interfaces, CLI bytes, real OCR with file and image inputs, desktop clipboard/display/error recovery, screenshot cancellation and cleanup, and macOS hotkey registration/dispatch. Separately report native region selection or hardware keyboard checks that require user interaction.
 
-Verify literal Chinese/English/numeric text and a self-rendered screenshot with
+Verify plain text output without formula weights, on light and dark images and
+with ordinary and PPT copy. Confirm text mode preserves the previous formula
+format. Verify literal Chinese/English/numeric text and a self-rendered screenshot with
 Chinese on both sides of an inline formula plus a display formula. Exercise mode
 switching and Markdown copying without a trailing newline. Report model errors
 and missing native tools/model files instead of silently dropping content.

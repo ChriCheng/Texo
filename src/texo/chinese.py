@@ -104,3 +104,48 @@ def recognize_text(image):
         return lines
     except (ValueError, KeyError, TypeError) as error:
         raise RuntimeError("中文识别返回了无效结果，请重试。") from error
+
+
+def same_line(a, b):
+    overlap = min(a[3], b[3]) - max(a[1], b[1])
+    return overlap > 0.5 * min(a[3] - a[1], b[3] - b[1])
+
+
+def nearest_text_row(rows, box):
+    return min(
+        (row for row in rows if row[0]["type"] == "text" and same_line(box, row[0]["box"])),
+        key=lambda row: abs(row[0]["box"][1] + row[0]["box"][3] - box[1] - box[3]),
+        default=None,
+    )
+
+
+def text_rows(lines):
+    """Group single-column Vision fragments in top-to-bottom reading order."""
+    rows = []
+    for line in sorted(lines, key=lambda line: line["box"][1]):
+        part = {**line, "type": "text"}
+        row = nearest_text_row(rows, part["box"])
+        if row is None:
+            rows.append([part])
+        else:
+            row.append(part)
+    return rows
+
+
+def recognize_plain_text(image, progress=None):
+    """Read the entire image as literal text, without detecting or decoding math."""
+    if progress:
+        progress(0, "正在识别文字…")
+    lines = recognize_text(image)
+    if progress:
+        progress(0.5, "正在整理文字顺序…")
+    rows = text_rows(line for line in lines if line["text"].strip())
+    result = "\n".join(
+        " ".join(part["text"].strip() for part in sorted(row, key=lambda part: part["box"][0]))
+        for row in rows
+    )
+    if not result:
+        raise ValueError("未识别出文字，请检查图片并重新裁剪。")
+    if progress:
+        progress(1, "纯文字识别完成")
+    return result

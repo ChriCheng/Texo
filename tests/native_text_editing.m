@@ -49,6 +49,13 @@ int main(void) {
         window.contentView = popoverController.view;
         popoverController.callback = receiveAction;
         NSPopUpButton *mode = popoverController.mode, *format = popoverController.format;
+        check([mode.itemTitles isEqualToArray:@[@"中文与公式", @"公式", @"纯文字"]], "three stable recognition choices");
+        TexoPopoverSetMode(2);
+        check(TexoPopoverGetMode() == 2 && savedMode == 2, "text mode can be selected from menu");
+        TexoPopoverSetMode(3);
+        check(TexoPopoverGetMode() == 2 && savedMode == 2, "invalid mode is ignored");
+        [mode sendAction:mode.action to:mode.target];
+        check(lastAction == 8 && savedMode == 2, "text mode reports its selection to the backend");
         [mode selectItemAtIndex:0];
         [mode sendAction:mode.action to:mode.target];
         check(lastAction == 8 && savedMode == 0 && TexoPopoverGetMode() == 0, "mode selection is saved before callback");

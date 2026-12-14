@@ -137,12 +137,13 @@ typedef void (*TexoPopoverCallback)(int);
     [self configureCopyButton:TexoGetCopyMode()];
 
     self.mode = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(16, 10, 150, 30) pullsDown:NO];
-    [self.mode addItemsWithTitles:@[@"中文与公式", @"公式"]];
+    [self.mode addItemsWithTitles:@[@"中文与公式", @"公式", @"纯文字"]];
     [self.mode selectItemAtIndex:TexoGetRecognitionMode()];
     self.resultMode = (int)self.mode.indexOfSelectedItem;
     self.mode.target = self;
     self.mode.action = @selector(modeChanged:);
     self.mode.accessibilityLabel = @"识别模式";
+    self.mode.toolTip = @"纯文字使用本机文字识别，按行输出，不转换公式。";
     [self.view addSubview:self.mode];
     [self label:@"复制格式" frame:NSMakeRect(184, 15, 64, 22) size:12];
     self.format = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(248, 10, 116, 30) pullsDown:NO];
@@ -151,7 +152,7 @@ typedef void (*TexoPopoverCallback)(int);
     self.format.target = self;
     self.format.action = @selector(formatChanged:);
     self.format.accessibilityLabel = @"公式复制格式";
-    self.format.toolTip = @"选择纯公式的显示格式；普通复制使用相同的 LaTeX 文本。中文与公式混排保留 Markdown，PPT 复制转换为可编辑公式。";
+    self.format.toolTip = @"仅对单个公式应用 LaTeX 格式。混排保留 Markdown，纯文字按原文复制。";
     [self.view addSubview:self.format];
     self.status = [self label:@"选择图片，或按 ⌘L 截图识别" frame:NSMakeRect(392, 15, 348, 22) size:12];
     self.status.lineBreakMode = NSLineBreakByTruncatingTail;
@@ -343,7 +344,7 @@ int TexoPopoverGetMode(void) {
 
 __attribute__((visibility("default")))
 void TexoPopoverSetMode(int mode) {
-    if (NSThread.isMainThread && popoverController && (mode == 0 || mode == 1)) {
+    if (NSThread.isMainThread && popoverController && mode >= 0 && mode <= 2) {
         TexoSetRecognitionMode(mode);
         [popoverController.mode selectItemAtIndex:mode];
     }

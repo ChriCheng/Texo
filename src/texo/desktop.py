@@ -6,6 +6,7 @@ import time
 from texo.latex import DELIMITERS, FORMAT_LABELS, format_result, single_formula
 from texo.login import login_enabled, set_login_enabled
 from texo.macos import GlobalHotkey, capture_image, clipboard_change_count, read_clipboard_image
+from texo.modes import MODE_KEYS, MODE_LABELS, format_enabled
 from texo.popover import NativePopover
 from texo.statusbar import StatusBar
 
@@ -28,7 +29,7 @@ class NativeOCRWindow:
             self.statusbar.close()
             raise
         if mode is not None:
-            self.panel.set_mode(0 if mode == "mixed" else 1)
+            self.panel.set_mode(MODE_KEYS.index(mode))
         self.result_mode = self.panel.get_mode()
         self._refresh_format_selector("")
         root.bind("<Destroy>", self.close, add="+")
@@ -131,8 +132,13 @@ class NativeOCRWindow:
     def _refresh_format_selector(self, text):
         # This native flag just enables the format selector. Keep the current
         # result's copy behavior separate from the next recognition mode.
-        enabled = not text.strip() or self.result_mode == 1 or self.panel.get_mode() == 1
+        enabled = format_enabled(MODE_KEYS[self.panel.get_mode()], MODE_KEYS[self.result_mode], bool(text.strip()))
         self.panel.set_result_mode(int(enabled))
+
+    def _copy_label(self):
+        if self.result_mode == 1:
+            return FORMAT_LABELS[self.panel.get_format()]
+        return "纯文字" if self.result_mode == 2 else "Markdown"
 
     def poll(self):
         actions = {1: self.toggle, 2: self.screenshot, 3: self.clipboard, 4: self.toggle_login, 5: self.root.destroy, 6: self.choose, 7: self.copy, 30: self.open_shortcut_settings, 31: self.save_shortcut_settings, 32: self.cancel_shortcut_settings}
@@ -145,16 +151,18 @@ class NativeOCRWindow:
                 if 10 <= event <= 12:
                     self.change_format(event - 10)
                     continue
-                if event in (8, 20, 21):
+                if event in (8, 20, 21, 22):
                     # Event 8 is sent after the popover has changed its own selection.
                     if event != 8:
                         self.panel.set_mode(event - 20)
+                    text = self.panel.get_result()
+                    # A menu choice during OCR or PPT conversion changes the next
+                    # input only. The panel applies the flag when it becomes idle.
+                    if not self.busy and not text.strip():
+                        self.result_mode = self.panel.get_mode()
+                    self._refresh_format_selector(text)
                     if not self.busy:
-                        text = self.panel.get_result()
-                        if not text.strip():
-                            self.result_mode = self.panel.get_mode()
-                        self._refresh_format_selector(text)
-                        mode = "公式" if self.panel.get_mode() else "中文与公式"
+                        mode = MODE_LABELS[self.panel.get_mode()]
                         self.panel.set_status(f"下次识别使用「{mode}」模式。")
                     continue
                 if event in (40, 41):
@@ -188,8 +196,7 @@ class NativeOCRWindow:
                 self.panel.set_status(f"识别失败：{error}" if error else f"识别完成 · {detail:.2f} 秒，请核对后使用。")
                 self.set_busy(False)
                 if not error and self.copy(automatic=True):
-                    label = FORMAT_LABELS[self.panel.get_format()] if self.result_mode else "Markdown"
-                    self.panel.set_status(f"识别完成 · {detail:.2f} 秒 · 已自动复制 {label}。")
+                    self.panel.set_status(f"识别完成 · {detail:.2f} 秒 · 已自动复制 {self._copy_label()}。")
                 if not self.busy:
                     self.show()
             elif kind == "progress":
@@ -286,7 +293,7 @@ class NativeOCRWindow:
         self.set_busy(True)
         self.statusbar.set_progress(0, f"正在识别 {label}…")
         events, recognize, model_dir = self.events, self.recognize, self.model_dir
-        mode = "mixed" if self.result_mode == 0 else "formula"
+        mode = MODE_KEYS[self.result_mode]
 
         def worker():
             started = time.monotonic()
@@ -307,7 +314,7 @@ class NativeOCRWindow:
             self.panel.set_status(f"单个公式将复制为 {FORMAT_LABELS[index]}。")
             return
         if self.result_mode != 1:
-            self.panel.set_status(f"单个公式将使用 {FORMAT_LABELS[index]}，当前结果保留 Markdown。")
+            self.panel.set_status(f"单个公式将使用 {FORMAT_LABELS[index]}，当前结果保留{self._copy_label()}。")
             return
         text = self._format_editor()
         if not text or text == current:
@@ -322,6 +329,8 @@ class NativeOCRWindow:
 
     def _format_editor(self):
         current = self.panel.get_result()
+        if self.result_mode == 2:
+            return current if current.strip() else ""
         text = current.strip()
         if self.result_mode == 1:
             text = format_result(text, DELIMITERS[self.panel.get_format()])
@@ -337,15 +346,19 @@ class NativeOCRWindow:
             self.panel.reset_undo()
         if text and self.statusbar.get_copy_mode() == 1:
             self.copied_change_count = None
-            pure_latex = self.result_mode == 1
+            mode = MODE_KEYS[self.result_mode]
             self.set_busy(True)
             self.panel.set_status("正在准备 PPT 复制…")
 
             def worker():
                 try:
-                    from texo.office import make_office_payload
+                    from texo.office import make_office_payload, make_text_payload
 
-                    self.events.put(("office", make_office_payload(text, pure_latex=pure_latex), automatic, None))
+                    if mode == "text":
+                        payload = make_text_payload(text)
+                    else:
+                        payload = make_office_payload(text, pure_latex=mode == "formula")
+                    self.events.put(("office", payload, automatic, None))
                 except Exception as error:
                     self.events.put(("office", None, automatic, str(error)))
 

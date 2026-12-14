@@ -43,6 +43,104 @@ class NativeDesktopTests(unittest.TestCase):
                 self.assertEqual(self.window.result_mode, 1)
                 self.root.clipboard_clear.assert_not_called()
 
+    def test_text_menu_recognizes_and_copies_literal_text_even_after_switching_modes(self):
+        self.window.events.put(22)
+        self.window.poll()
+        self.panel.set_mode.assert_called_with(2)
+        self.panel.set_result_mode.assert_called_with(0)
+        self.window.open_image.return_value = Image.new("RGB", (32, 32), "white")
+        self.window.recognize.return_value = "$x$"
+        with patch("texo.desktop.Thread", side_effect=lambda target, daemon: SimpleNamespace(start=target)):
+            self.window.start("fixture", "测试")
+            self.window.poll()
+        self.assertEqual(self.window.recognize.call_args.args[2], "text")
+        self.assertEqual(self.window.result_mode, 2)
+        self.assertEqual(self.panel.get_result(), "$x$")
+        self.root.clipboard_append.assert_called_once_with("$x$")
+        self.assertIn("纯文字", self.panel.set_status.call_args.args[0])
+        self.window.events.put(21)
+        self.window.poll()
+        self.panel.set_result_mode.assert_called_with(1)
+        self.assertEqual(self.window.result_mode, 2)
+        self.window.events.put(12)
+        self.window.poll()
+        self.assertEqual(self.panel.get_result(), "$x$")
+        self.assertEqual(self.root.clipboard_append.call_count, 1)
+        self.assertIn("纯文字", self.panel.set_status.call_args.args[0])
+        self.panel.get_result.return_value = "  价格 $9\n**原文**\n"
+        self.window.copy()
+        self.root.clipboard_append.assert_called_with("  价格 $9\n**原文**\n")
+
+    def test_mode_switch_while_vision_runs_only_affects_the_next_image(self):
+        self.panel.get_mode.return_value = 2
+        self.window.open_image.return_value = Image.new("RGB", (32, 32), "white")
+        self.window.recognize.return_value = "$$price$$"
+        with patch("texo.desktop.Thread") as thread:
+            self.window.start("fixture", "测试")
+            self.window.events.put(21)
+            self.window.poll()
+            thread.call_args.kwargs["target"]()
+            self.window.poll()
+        self.assertEqual(self.window.recognize.call_args.args[2], "text")
+        self.assertEqual(self.panel.get_mode(), 1)
+        self.assertEqual(self.window.result_mode, 2)
+        self.panel.set_result_mode.assert_called_with(1)
+        self.root.clipboard_append.assert_called_once_with("$$price$$")
+
+    def test_text_mode_preference_and_command_line_override(self):
+        self.panel.get_mode.return_value = 2
+        window = NativeOCRWindow(self.root, ROOT / "model", Mock(), Mock())
+        self.assertEqual(window.result_mode, 2)
+        self.panel.set_result_mode.assert_called_with(0)
+        self.panel.get_mode.return_value = 1
+        window = NativeOCRWindow(self.root, ROOT / "model", Mock(), Mock(), mode="text")
+        self.assertEqual(window.result_mode, 2)
+        self.panel.set_mode.assert_called_with(2)
+
+    def test_text_mode_selected_during_ppt_copy_disables_next_format_control(self):
+        self.window.result_mode = 1
+        self.panel.get_mode.return_value = 1
+        self.panel.get_format.return_value = 1
+        self.panel.get_result.return_value = "$x$"
+        self.statusbar.get_copy_mode.return_value = 1
+        with patch("texo.desktop.Thread"):
+            self.window.copy()
+        self.assertTrue(self.window.busy)
+        self.window.events.put(22)
+        self.window.events.put(("office", {"plain": "$x$", "html": "x"}, False, None))
+        self.window.poll()
+        self.assertFalse(self.window.busy)
+        self.panel.set_result_mode.assert_called_with(0)
+        self.assertEqual(self.window.result_mode, 1)
+        self.assertEqual(self.panel.get_result(), "$x$")
+
+    def test_text_ppt_copy_escapes_markup_without_running_pandoc(self):
+        source = "**标题** $x$\n<script> & <a>"
+        self.window.result_mode = 2
+        self.statusbar.get_copy_mode.return_value = 1
+        with patch("texo.office.subprocess.run") as convert, \
+                patch("texo.desktop.Thread", side_effect=lambda target, daemon: SimpleNamespace(start=target)):
+            self.window.events.put(("result", source, 1, None))
+            self.window.poll()
+        convert.assert_not_called()
+        self.panel.copy_office.assert_called_once()
+        payload = self.panel.copy_office.call_args.args[0]
+        self.assertEqual(payload["plain"], source)
+        self.assertIn("**标题** $x$<br>&lt;script&gt; &amp; &lt;a&gt;", payload["html"])
+        self.assertNotIn("<math", payload["html"])
+        self.assertFalse(self.window.busy)
+
+    def test_text_ocr_failure_keeps_clipboard_and_format_preference(self):
+        self.panel.get_mode.return_value = 2
+        self.window.events.put(8)
+        self.window.events.put(("result", None, 0, "未识别出文字"))
+        self.window.poll()
+        self.panel.set_result_mode.assert_called_with(0)
+        self.panel.set_status.assert_called_with("识别失败：未识别出文字")
+        self.panel.set_format.assert_not_called()
+        self.root.clipboard_clear.assert_not_called()
+        self.panel.copy_office.assert_not_called()
+
     def test_preselected_mode_and_format_control_automatic_output_for_each_image(self):
         self.window.open_image.return_value = Image.new("RGB", (24, 16), "red")
         for mode, name, raw in ((1, "formula", "x"), (0, "mixed", "$$x$$"), (0, "mixed", r"\(x\)")):

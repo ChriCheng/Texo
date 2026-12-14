@@ -73,6 +73,12 @@ class AppBundleTests(unittest.TestCase):
             app.build(self.output)
         self.assertFalse(self.output.exists())
 
+    def test_text_ocr_can_be_built_without_formula_weights(self):
+        (self.root / "model/model.safetensors").unlink()
+        with patch.object(app.subprocess, "run", side_effect=self.compile_success):
+            app.build(self.output)
+        self.assertTrue((self.output / "Contents/MacOS/Texo").is_file())
+
     def test_existing_unrelated_app_is_never_overwritten(self):
         self.output.mkdir(parents=True)
         marker = self.output / "keep.txt"
